@@ -1,10 +1,6 @@
 const readline = require('readline');
 const { daysAgo } = require('./scanSessions');
-const { createState, applyKey, render, syncOffset, previewActive } = require('./selector');
 const { openSession } = require('./backends');
-const { loadPreview } = require('./preview');
-
-const { ALT_SCREEN_ON, ALT_SCREEN_OFF, CURSOR_HIDE, CURSOR_SHOW, frame } = require('./screen');
 
 function toRows(sessions) {
   return sessions.map((s) => ({
@@ -53,94 +49,17 @@ function openBatch(items, sendText) {
   return items.map((session, i) => openInBatch(session, { background: i !== last, sendText: sendText || null }));
 }
 
-function pickInteractive(sessions, { sendPrompt = null } = {}) {
-  const rows = toRows(sessions);
-  const out = process.stdout;
-  const batch = [];
+// O Ink e ESM e so a tela interativa precisa dele: carregar aqui mantem
+// --list, --json, scan e usage funcionando sem dependencia instalada.
+async function pickInteractive(sessions, { sendPrompt = null } = {}) {
+  if (process.env.NO_COLOR) process.env.FORCE_COLOR = '0';
+  const { runUi } = await import('./ui/app.mjs');
+  const { action, items, send } = await runUi(toRows(sessions), { cwd: process.cwd(), sendPrompt });
+  const sendText = send ? sendPrompt : null;
 
-  let state = createState(rows, {
-    viewport: viewportFor(out.rows),
-    columns: out.columns || 80,
-    color: !process.env.NO_COLOR,
-    cwd: process.cwd(),
-    sendPrompt,
-  });
-
-  return new Promise((resolve) => {
-    readline.emitKeypressEvents(process.stdin);
-
-    // Carregar a previa e I/O assincrono, mas o estado do seletor e sincrono
-    // e puro de proposito (selector.js nao sabe o que e um arquivo). A previa
-    // fica fora do estado, controlada aqui: recarrega so quando o item
-    // destacado muda, e descarta resposta atrasada se a selecao ja andou de
-    // novo antes dela chegar - sem isso, navegar rapido poderia mostrar a
-    // previa de uma sessao que nao e mais a destacada.
-    let previewLines;
-    let previewFor = null;
-    let previewToken = 0;
-
-    function ensurePreview() {
-      if (!previewActive(state)) return;
-      const atual = state.items[state.index];
-      if (!atual || previewFor === atual.sessionId) return;
-
-      previewFor = atual.sessionId;
-      previewLines = undefined;
-      const meuToken = ++previewToken;
-
-      loadPreview(atual.ref).then((linhas) => {
-        if (meuToken !== previewToken) return;
-        previewLines = linhas;
-        draw();
-      });
-    }
-
-    const wasRaw = process.stdin.isRaw;
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    out.write(ALT_SCREEN_ON + CURSOR_HIDE);
-
-    const draw = () => out.write(frame(render(state, previewLines)));
-    draw();
-
-    const onResize = () => {
-      state = syncOffset({
-        ...state,
-        viewport: Math.max(1, viewportFor(out.rows)),
-        columns: Math.max(20, out.columns || 80),
-      });
-      ensurePreview();
-      draw();
-    };
-
-    const finish = (result, sendText = null) => {
-      process.stdin.removeListener('keypress', onKeypress);
-      out.removeListener('resize', onResize);
-      out.write(CURSOR_SHOW + ALT_SCREEN_OFF);
-      if (process.stdin.isTTY) process.stdin.setRawMode(Boolean(wasRaw));
-      process.stdin.pause();
-      resolve({ chosen: result, batch, sendText });
-    };
-
-    function onKeypress(_str, key) {
-      const { state: next, action, items, send } = applyKey(state, key || {});
-      state = next;
-
-      if (action === 'cancel') return finish(null);
-      if (action === 'select') return finish(state.items[state.index].ref, send ? sendPrompt : null);
-      if (action === 'open-batch') {
-        batch.push(...openBatch(items, send ? sendPrompt : null));
-        return finish(null);
-      }
-      if (action === 'move') {
-        ensurePreview();
-        draw();
-      }
-    }
-
-    process.stdin.on('keypress', onKeypress);
-    out.on('resize', onResize);
-  });
+  if (action === 'select') return { chosen: items[0], batch: [], sendText };
+  const batch = action === 'open-batch' ? openBatch(items, sendText) : [];
+  return { chosen: null, batch, sendText: null };
 }
 
 function printPlainList(sessions) {

@@ -12,7 +12,10 @@ function normalizeDir(dir) {
     out = out.replace(/\//g, '\\');
   }
 
-  return out.replace(/[\\/]+$/, '');
+  // A raiz do drive mantem a barra: "C:" sozinho significa a pasta atual do
+  // drive, e a sessao abriria no lugar errado.
+  out = out.replace(/[\\/]+$/, '');
+  return /^[a-zA-Z]:$/.test(out) ? `${out}\\` : out;
 }
 
 module.exports = { normalizeDir };

@@ -25,10 +25,14 @@ Options:
 
 In the list:
   type                searches right away, no prefix needed
-  arrows, ctrl+p/n    move
-  ctrl+a              switch between every folder and the current one
-  enter               open the session
+  left/right          switch between projects, sessions and preview
+  up/down, ctrl+p/n   move, or scroll the preview
+  ctrl+left/right     cycle the agent filter tab
+  ctrl+a              switch between every project and the current one
+  ctrl+t              show or hide the preview
   tab                 mark the session (repeat on more), enter opens them all
+  enter               open the session
+  ?                   help
   esc                 clears the search; with it empty, quits
 `;
 

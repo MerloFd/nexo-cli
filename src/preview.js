@@ -58,7 +58,12 @@ async function loadClaudePreview(filePath) {
       if (!texto || (role === 'user' && isNoise(texto))) continue;
 
       const prefixo = role === 'user' ? '> ' : '  ';
-      const limpo = texto.replace(/\s+/g, ' ').trim();
+      // As quebras de linha ficam: a tela precisa delas para listas e paragrafos.
+      const limpo = texto
+        .replace(/\r/g, '')
+        .replace(/[^\S\n]+/g, ' ')
+        .replace(/ ?\n(?: ?\n)+/g, '\n\n')
+        .trim();
       if (!limpo) continue;
 
       const linha = `${prefixo}${limpo}`;

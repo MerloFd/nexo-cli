@@ -23,7 +23,7 @@ taking down what you already have open.
   found, and a redaction pass that cleans every place the secret is stored —
   for Codex, the rollout log *and* the SQLite index.
 - **Token usage breakdown** (`nexo usage`) by day, agent, model and project.
-- Colored, table-aligned list with a live side-by-side conversation preview.
+- Projects, sessions and a live conversation preview side by side.
 - 11 terminal environments detected automatically (see [Where the session
   opens](#where-the-session-opens)), Windows included — most competing tools
   are Unix-only.
@@ -52,10 +52,13 @@ supported and isn't, it was removed.
 ```
 git clone https://github.com/MerloFd/nexo-cli
 cd nexo-cli
+npm install --omit=dev
 npm install -g .
 ```
 
-Node 22.13+ (it uses the built-in `node:sqlite`). No external dependencies.
+Node 22.13+ (it uses the built-in `node:sqlite`). The interactive list is built
+with [Ink](https://github.com/vadimdemedes/ink); `--list`, `--json`, `scan` and
+`usage` do not load it.
 
 ## Usage
 
@@ -76,56 +79,57 @@ Options:
 
 In the list:
   type                searches right away, no prefix needed
-  arrows, ctrl+p/n    move
-  ctrl+a              switch between every folder and the current one
-  ctrl+←/→            cycle the agent filter tab
-  ctrl+t              toggle the side-by-side preview
-  enter               open the session
+  left/right          switch between projects, sessions and preview
+  up/down, ctrl+p/n   move, or scroll the preview
+  pgup/pgdn/home/end  jump
+  ctrl+left/right     cycle the agent filter tab
+  ctrl+a              switch between every project and the current one
+  ctrl+t              show or hide the preview
   tab                 mark the session (repeat on more), enter opens them all
+  enter               open the session
+  ?                   help (while the search is empty)
   esc                 clears the search; with it empty, quits
 ```
 
-### The list
+### The screen
 
 ```
-  Sessions global (1 of 71)
-  ┌────────────────────────────────────────────────────┐
-  │ ⌕ Search…                                          │
-  └────────────────────────────────────────────────────┘
-
-  ┌──────────────────────────────────────────────────────────────┐
-  │» Session switcher tool                                        │
-  │    claude · C:\DEV\nexo-cli · now  · HEAD · 3.5MB · 323k ctx  │
-  │  FIX RECURRENCES                                              │
-  │    codex  · C:\DEV\SO5      · 2d ago · frete-refactor         │
-  └──────────────────────────────────────────────────────────────┘
+╭─ PROJECTS ─────────╮╭─ SESSIONS · nexo-cli ──────────╮╭─ PREVIEW ───────────╮
+│   All projects  11 ││ » Session switcher tool        ││ you                 │
+│ » nexo-cli   ●●  3 ││   claude · 1h · 42 turns       ││ where did we stop?  │
+│   mizza      ●   2 ││   Fix recurrences              ││                     │
+╰────────────────────╯╰────────────────────────────────╯╰─────────────────────╯
 ```
 
-The highlighted row is a full reverse-video bar, not just colored text — it
-uses the terminal's own foreground/background colors swapped, so it reads
-correctly on a light or dark theme without nexo guessing one. Each agent's
-name is colored with that agent's own brand color (terracotta for Claude,
-green for Codex/OpenAI) so a mixed list stays scannable at a glance. Columns
-line up like a table across the sessions currently on screen — directory
-capped at 36 chars, everything else padded to the widest value on that page.
+A **project** is the root of the git repository the session ran in, so
+subfolders and worktrees are grouped with it. Outside git, the project is the
+folder itself. Projects are ordered by latest activity; folders that no longer
+exist are dimmed and listed last. Two projects with the same folder name also
+show the parent folder.
 
 Type anything and the search starts — no prefix. It ignores accents and case,
-treats several terms as AND, and looks at agent, branch, title, directory and
-summary. Arrows (or Ctrl+P / Ctrl+N) move, Enter opens, Esc clears the search
-and, once empty, quits.
-
-**Ctrl+A** switches scope: every folder on the machine, or only the one you ran
-the command from. The header says which is active.
+treats several terms as AND, looks at agent, branch, title, directory and
+summary, and narrows the project column too. Esc clears it and, once empty,
+quits.
 
 **Tab** marks the highlighted session (✓) and moves to the next one — it opens
 nothing by itself. Mark as many as you like, then **Enter** opens all of them
-at once, as tabs of a single instance instead of separate windows. Marks
-survive searching and switching scope, so you can mark, filter for something
-else, and mark more. With nothing marked, Enter keeps its plain behavior:
-opens the highlighted session and closes the list.
+at once. Marks survive searching and switching project. With nothing marked,
+Enter opens the highlighted session and closes the list.
 
 The label is the session's real name: the one you set with `/rename`, or the one
 the agent generated, or your first message — in that order.
+
+All three columns show from 110 terminal columns up. Narrower than that, the
+preview takes the place of the sessions when focused, and below 70 columns only
+the focused column is on screen.
+
+Preview is Claude-only — Codex shows a plain "no preview" message instead of
+content. It shows the first ~4000 characters of the conversation, as plain text
+you can scroll.
+
+Session age is color coded: green under an hour, cyan under a day, yellow under
+a week, and dim beyond that.
 
 ### `--send`, resuming several sessions at once
 
@@ -157,27 +161,6 @@ yet. On any other backend (Windows Terminal, plain cmd/PowerShell, GNOME
 Terminal, Konsole, Xfce Terminal, iTerm2, Terminal.app), the session still
 opens normally and `nexo` tells you the text wasn't sent, instead of staying
 quiet about it.
-
-**Ctrl+←/→** cycles a filter tab — every agent that has a session, plus "all" —
-shown above the list once more than one agent is present. A side-by-side
-preview of the highlighted session's conversation is on by default whenever
-the terminal is at least 116 columns wide; **Ctrl+T** toggles it off:
-
-```
-» Fits (Melhorias)                                    │ claude · Fits (Melhorias)
-    claude · C:\DEV\SO5 · 1221 turns · 1h ago · HEAD   │ C:\DEV\SistemasAtuais\SO5 · 1h ago
-  FIX GERENCIADOR CARDS COM SPEC                       │
-    claude · C:\DEV\SO5 · 542 turns · 1h ago · HEAD    │ > eu tenho o spec-kit instalado...
-                                                        │   Achado. specify-cli tá instalado...
-```
-
-Preview is Claude-only — Codex shows a plain "no preview" message instead of
-content. It shows the first ~4000 characters of the
-conversation, no syntax highlighting, no scrolling: a quick look at where the
-session started, not a full transcript reader.
-
-Session age also gets a color hint in the metadata line: green under an hour,
-cyan under a day, yellow under a week, and the usual dim beyond that.
 
 ### Where the session opens
 
@@ -424,7 +407,7 @@ is controlled.
 npm test
 ```
 
-319 tests on `node:test`, no test framework and no runtime dependencies. The
+340 tests on `node:test`, with no test framework. The
 TUI is tested without opening a terminal: keyboard handling and rendering are
 pure functions (`src/selector.js`, `src/scanState.js`, `src/usageState.js`)
 that take state and return state or a string, while the I/O loops that own
