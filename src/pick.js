@@ -1,6 +1,7 @@
 const readline = require('readline');
 const { daysAgo } = require('./scanSessions');
 const { openSession } = require('./backends');
+const { loadScreen } = require('./ui/load');
 
 function toRows(sessions) {
   return sessions.map((s) => ({
@@ -19,15 +20,6 @@ function toRows(sessions) {
     filePath: s.filePath || null,
     ref: s,
   }));
-}
-
-// linha em branco + cabecalho + linha em branco + caixa de busca (3) + abas
-// de agente + indicadores de rolagem (2) + linha em branco + rodape = 12
-// linhas fixas fora da lista (a linha de abas sempre ocupa espaco, mesmo
-// vazia com um agente so - ver comentario em selector.js/filterBar). Cada
-// sessao ocupa DUAS linhas de tela (titulo + metadados), por isso o /2.
-function viewportFor(rows) {
-  return Math.max(1, Math.floor(((rows || 24) - 12) / 2));
 }
 
 // Abre uma sessao marcada como parte do lote final, disparado pelo Enter.
@@ -49,17 +41,19 @@ function openBatch(items, sendText) {
   return items.map((session, i) => openInBatch(session, { background: i !== last, sendText: sendText || null }));
 }
 
-// O Ink e ESM e so a tela interativa precisa dele: carregar aqui mantem
-// --list, --json, scan e usage funcionando sem dependencia instalada.
-async function pickInteractive(sessions, { sendPrompt = null } = {}) {
-  if (process.env.NO_COLOR) process.env.FORCE_COLOR = '0';
-  const { runUi } = await import('./ui/app.mjs');
-  const { action, items, send } = await runUi(toRows(sessions), { cwd: process.cwd(), sendPrompt });
+// Traduz o resultado da tela de sessoes no que o CLI faz depois dela. O lote
+// abre aqui; a escolha unica fica para quem chamou.
+function toChoice({ action, items, send }, sendPrompt) {
   const sendText = send ? sendPrompt : null;
 
   if (action === 'select') return { chosen: items[0], batch: [], sendText };
   const batch = action === 'open-batch' ? openBatch(items, sendText) : [];
   return { chosen: null, batch, sendText: null };
+}
+
+async function pickInteractive(sessions, { sendPrompt = null } = {}) {
+  const { runUi } = await loadScreen('app');
+  return toChoice(await runUi(toRows(sessions), { cwd: process.cwd(), sendPrompt }), sendPrompt);
 }
 
 function printPlainList(sessions) {
@@ -97,4 +91,4 @@ function pickSession(sessions, opts) {
   return pickNonInteractive(sessions);
 }
 
-module.exports = { pickSession, printPlainList, toRows, viewportFor, openInBatch, openBatch };
+module.exports = { pickSession, printPlainList, toRows, toChoice, openInBatch, openBatch };

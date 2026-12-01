@@ -24,6 +24,9 @@ taking down what you already have open.
   for Codex, the rollout log *and* the SQLite index.
 - **Token usage breakdown** (`nexo usage`) by day, agent, model and project.
 - Projects, sessions and a live conversation preview side by side.
+- **continue**: one Enter on the home screen resumes your last session.
+- **`nexo ask`**: ask your own agent about your sessions, through read-only tools.
+- An ant carrying a leaf keeps you company.
 - 11 terminal environments detected automatically (see [Where the session
   opens](#where-the-session-opens)), Windows included — most competing tools
   are Unix-only.
@@ -33,12 +36,9 @@ taking down what you already have open.
 | | List, search, resume | `usage` | `scan` | `scan --redact` | Preview |
 | --- | :-: | :-: | :-: | :-: | :-: |
 | [Claude Code](https://claude.com/claude-code) | yes | yes | yes | yes | yes |
-| [Codex](https://openai.com/codex/) | yes | yes | yes | yes | no |
+| [Codex](https://openai.com/codex/) | yes | yes | yes | yes | yes |
 
-Every cell above is exercised by a test. One gap remains: **preview** needs
-its own extractor for Codex, because a message in its rollout is a
-`response_item` with `payload.content[].input_text`, not Claude's
-`message.content[].text`.
+Every cell above is exercised by a test.
 
 [opencode](https://opencode.ai) was supported until it was dropped — its
 2.0 release renamed the `session` table to `session_v2`, so the adapter
@@ -56,17 +56,20 @@ npm install --omit=dev
 npm install -g .
 ```
 
-Node 22.13+ (it uses the built-in `node:sqlite`). The interactive list is built
-with [Ink](https://github.com/vadimdemedes/ink); `--list`, `--json`, `scan` and
-`usage` do not load it.
+Node 22.13+ (it uses the built-in `node:sqlite`). The interactive screens are
+built with [Ink](https://github.com/vadimdemedes/ink); `--list`, `--json` and
+the plain-text reports do not load it.
 
 ## Usage
 
 ```
-nexo                list the sessions and open the one you pick
-nexo <term>         open the list already filtered
+nexo                open the home screen
+nexo sessions       list the sessions and open the one you pick
+nexo <term>         open the session list already filtered
 nexo scan           look for credentials leaked into the session logs
 nexo usage          token usage overview
+nexo ask            ask your agent about your sessions
+nexo mcp            serve the read-only session tools to an agent (MCP, stdio)
 nexo --help         this help
 
 Options:
@@ -91,7 +94,81 @@ In the list:
   esc                 clears the search; with it empty, quits
 ```
 
-### The screen
+## Home screen
+
+Typing `nexo` alone opens a centered menu:
+
+```
+       sessions from terminal AI agents, all in one place
+
+  ╭──────────────────────────────────────────────────────────────╮
+  │ » c  continue        3min · api · Fix the login redirect     │
+  │   1  nexo sessions   browse and reopen sessions              │
+  │   2  nexo usage      token usage by day and project          │
+  │   3  nexo scan       find leaked credentials                 │
+  │   4  nexo ask        ask your agent about your sessions      │
+  ╰──────────────────────────────────────────────────────────────╯
+           11 sessions · 7 projects · last activity 3min
+
+     ↑↓ move   enter open   c continue   1-4 screens   q quit
+
+           [ a small ant walking along a dotted trail ]
+```
+
+**continue** is selected when you open nexo, so `nexo` + Enter resumes your most
+recent session. Arrows and **Enter**, or **c** and **1**–**4**, open an option.
+**Esc** inside a screen comes back to the menu; **q** or Esc on the menu quits,
+and Ctrl+C quits from anywhere. Opening a session or redacting a credential
+closes nexo so you see the result.
+
+`nexo sessions`, `nexo usage`, `nexo scan` and `nexo ask` go straight to each
+screen. A search term or an output flag (`--list`, `--json`) also skips the menu,
+and so does running without a terminal (pipe, script, CI). `sessions`, `usage`,
+`scan`, `ask` and `mcp` are command names, so they can't be used as the first
+search term.
+
+### The ant
+
+A small pixel art ant, in the same blue tones as the interface, carries a leaf
+along a dotted trail below the menu, from left to right. It stops to sleep after a
+day without activity, and panics when `scan` (opened from the menu) finds a
+high-confidence credential. It hides on short terminals (it needs about 22 rows)
+and with `NO_COLOR`; `NEXO_NO_PET=1` turns it off.
+
+In the session list it sits at the bottom left, facing you and eating its leaf,
+when the terminal is tall enough (about 24 rows) and at least 70 columns wide.
+
+## nexo ask
+
+A chat with **your own agent** about your sessions: "where did I stop?", "which
+session talked about supabase?", "summarize this week by project".
+
+- Uses Claude Code (`claude -p`), or Codex (`codex exec`) when installed; **Tab**
+  switches between them. It runs on your account and **consumes tokens**.
+- Claude runs with **no built-in tools** (no shell, no files, no web), no user
+  settings or skills, and without saving a session. It can only call nexo's three
+  read-only tools: list, search and read sessions.
+- Codex runs in its read-only sandbox, which still lets it read local files. This
+  path is covered by tests with sample events but has **not been tried against a
+  real Codex install**.
+- Credentials that nexo detects are replaced with `[REDACTED]` before the text
+  reaches the agent. Detection is pattern based, so it can miss one.
+- Claude uses the `sonnet` model; set `NEXO_ASK_MODEL` (or
+  `NEXO_ASK_CODEX_MODEL`) to change it.
+
+### Using the same tools from your agent
+
+`nexo mcp` is an MCP server, so the agent you already use can search your
+sessions without parsing CLI output:
+
+```
+claude mcp add --scope user nexo -- nexo mcp
+# Windows
+claude mcp add --scope user nexo -- cmd /c nexo mcp
+```
+
+## Session list
+
 
 ```
 ╭─ PROJECTS ─────────╮╭─ SESSIONS · nexo-cli ──────────╮╭─ PREVIEW ───────────╮
@@ -124,9 +201,11 @@ All three columns show from 110 terminal columns up. Narrower than that, the
 preview takes the place of the sessions when focused, and below 70 columns only
 the focused column is on screen.
 
-Preview is Claude-only — Codex shows a plain "no preview" message instead of
-content. It shows the first ~4000 characters of the conversation, as plain text
-you can scroll.
+The preview opens at the **end** of the conversation, where you left off, with
+Markdown formatted (headings, lists, code blocks, tables). Focus it and scroll up
+to read back; it loads the last ~8000 characters. It works for Claude Code
+and Codex sessions (the Codex format is covered by tests, not yet tried against a
+real install).
 
 Session age is color coded: green under an hour, cyan under a day, yellow under
 a week, and dim beyond that.
@@ -220,26 +299,38 @@ Scans the session logs for credentials that went through the chat. The value
 is always masked — the report never shows what it found, only that it found
 something and where.
 
-An interactive table when run in a terminal, colored by confidence, with the
-high-confidence findings selectable:
+**What it looks for.** High confidence (can be redacted): AWS, GitHub, GitLab,
+Anthropic, OpenAI, Google, Stripe, Slack, npm, Hugging Face, Groq, Replicate,
+Supabase, SendGrid, Mercado Pago, DigitalOcean, Shopify, Telegram and Discord
+keys, tokens or webhooks; JWTs; private keys with their body; connection strings
+with a password; Laravel `APP_KEY`. To review: password-like assignments
+(including JSON and PHP arrays), `Authorization` headers, URLs with a password, a
+key header without its body, expired JWTs, and random strings near a sensitive
+word. A Supabase-style `anon` JWT is public and listed as low confidence. Code
+references (`process.env.X`), placeholders and validation rules are ignored.
+Whole lines are read, however long.
+
+Opened from the home screen, or by `nexo scan` in a terminal when there is at
+least one high-confidence finding to act on. Findings on the left, colored by
+confidence, and the details of the highlighted one on the right (session, folder,
+line and file), from 100 terminal columns up.
 
 ```
-  nexo scan (0 selected)
-
-» ALTA   AWS access key                AKI********QQ
-      claude · Templates for EN · linha 1292
-  ALTA   Token do GitHub               ghp********ZZ  (4x)
-      claude · FIX RECURRENCES · linha 8885
-
-  ↑↓ move   tab mark (high-confidence only)   enter redact   esc quit
+╭─ FINDINGS ─────────────────────────────╮╭─ DETAILS ─────────────────╮
+│ » HIGH AWS access key  AKI********QQ   ││ AWS access key            │
+│   claude · Templates for EN            ││ HIGH  AKI********QQ       │
+│   HIGH GitHub token  ghp********ZZ (4x)││ Found in                  │
+│   claude · Fix recurrences             ││ line 1292                 │
+╰────────────────────────────────────────╯╰───────────────────────────╯
+ ↑↓ move   tab mark (high-confidence only)   enter redact   esc quit
 ```
 
-**Tab** marks a finding (only high-confidence, Claude sessions — the same
-ones `--redact` targets), **Enter** asks for confirmation and shows exactly
-how many credentials are about to be rewritten, defaulting to **No**. Only
-the findings you actually picked get touched — everything else in that
-session file, and every other session, is left alone. With nothing marked,
-Enter acts on the highlighted row instead.
+**Tab** marks a finding (only high-confidence ones — the same ones `--redact`
+targets), **Enter** asks for confirmation, listing the masked credentials about to
+be rewritten and defaulting to **No**. Only **S** confirms. Only the findings you
+actually picked get touched — everything else in that session file, and every
+other session, is left alone. With nothing marked, Enter acts on the highlighted
+row instead.
 
 Piped, scripted, or with `--json`, the output stays the static grouped report
 of always:
@@ -328,70 +419,22 @@ An interactive dashboard when run in a terminal, a static report otherwise
 (piped, scripted, or with `--json`).
 
 ```
-Total: 8.2B tokens across 22827 turns
-
-  input            2.6M    0%
-  output          19.4M    0%
-  cache read       7.9B   97%
-  cache write    201.0M    2%
-
-By day
-
-» 2026-09-28      1.2B  █████████████▋              14% of total
-  2026-09-29    410.9M  ████▊                        5% of total
-  ↓ 24 below
-
-  [↑↓] move   [Enter] drill into a day   [Tab] day/week   [Esc] quit
+╭──────────────────────────────────────────────────────────────────────╮
+│ Total: 528.8M tokens across 1932 turns · All time                    │
+│ input 4k 0%   output 4.1M 1%   cache read 507.1M 96%   ...           │
+╰──────────────────────────────────────────────────────────────────────╯
+╭─ DAYS ───────────────────────╮╭─ BREAKDOWN ──────────────────────────╮
+│ » All time   528.8M          ││ By project                           │
+│   2026-11-30 329.6M ████████ ││ api    364.7M ███████████████   69%  │
+│   2026-11-25  41.5M █        ││ web     99.9M ████              19%  │
+╰──────────────────────────────╯╰──────────────────────────────────────╯
+ ← → column   ↑↓ move or scroll   tab day/week   esc back or quit
 ```
 
-Arrows move between days (or weeks, `Tab` switches), scrolling exactly like
-the session list when there are more than fit on screen. **Enter** drills
-into the highlighted day: the same totals, broken down by agent, model and
-project, but scoped to just that one day — and the percentages there are
-relative to that day, not to the whole range. **Esc** backs out one level at a
-time, then quits.
-
-The bar alone only ranks rows against each other — it can't tell you whether
-a "tall" day is 5% or 50% of everything. The percentage next to it always
-answers that against the total in scope: the full range at the top level,
-just that one day once you drill in.
-
-Each turn is counted against the model used on that turn, because the model
-changes mid-session. There are no money figures: on a subscription plan tokens
-are not billed per unit, so any amount would be made up.
-
-## How it works
-
-| Agent | Source | Resume |
-| --- | --- | --- |
-| Claude Code | `~/.claude/projects/*/*.jsonl` | `claude -r <id>` |
-| Codex | `~/.codex/state*.sqlite`, falling back to the JSONL rollouts | `codex resume <id>` |
-
-For Codex the SQLite file is a catalog: it carries thread metadata (directory,
-branch, title, model, token totals) and a `rollout_path` pointing at the JSONL
-where the conversation itself lives. `usage` reads only that rollout, which is
-why per-turn token data works for Codex even though the index is a database.
-
-`scan` reads both, because the secret can be in either: the conversation is in
-the rollout, but a credential pasted as the first message is *also* copied into
-`first_user_message` — and that column is what nexo renders as the session
-summary. A finding that came from there is reported as `in the session
-title/summary` instead of a line number, since it has no line.
-
-The file is picked by migration number, not by name: `state_11.sqlite` beats
-`state_9.sqlite`, which sorting as text would get backwards. And the `SELECT`
-is assembled from `PRAGMA table_info` rather than naming fixed columns —
-Codex's own docs warn that column sets differ between installations, and one
-missing column used to drop the whole query and silently fall back to scanning
-raw JSONL, losing branch, model and token totals with no warning.
-
-The project directory comes from the `cwd` field inside the file, never from the
-folder name: `C--DEV-SO5-SO5-Back-End` is too ambiguous to decode back.
-
-Title, branch and usage are rewritten throughout the file, so the last ones win
-— which is why only the final 64KB are read instead of the whole file. See
-[Configuration](#configuration) for how the session cache that keeps this fast
-is controlled.
+The breakdown by project, model and agent follows the highlighted day or week.
+**Tab** switches between days and weeks, **→** or **Enter** focuses the breakdown
+to scroll it, and **Esc** goes back, then quits. "By project" groups folders the
+same way the session list does.
 
 ## Similar projects
 
@@ -407,14 +450,12 @@ is controlled.
 npm test
 ```
 
-340 tests on `node:test`, with no test framework. The
-TUI is tested without opening a terminal: keyboard handling and rendering are
-pure functions (`src/selector.js`, `src/scanState.js`, `src/usageState.js`)
-that take state and return state or a string, while the I/O loops that own
-raw mode live apart (`src/pick.js`, `src/scan/interactive.js`,
-`src/usage/interactive.js`). The redact tests spawn a real competing process
-holding a SQLite write lock, to prove the session is skipped instead of
-half-cleaned.
+316 tests on `node:test`, with no test framework. Keyboard handling lives in
+pure functions (`src/ui/state.js` and `src/ui/*State.js`)
+that take state and return state; the Ink screens (`src/ui/*.mjs`) are rendered
+into a fake terminal, so nothing needs a real one. The redact tests spawn a real
+competing process holding a SQLite write lock, to prove the session is skipped
+instead of half-cleaned.
 
 ## License
 

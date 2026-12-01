@@ -1,10 +1,10 @@
 // Estado puro da tela principal: sem Ink e sem disco, para testar tecla a tecla.
-const { filterItems, uniqueAgents, normalize } = require('../selector');
+const { filterItems, uniqueAgents, normalize } = require('../filter');
 const { listProjects } = require('../projects');
 
 const COLUMNS = ['projects', 'sessions', 'preview'];
 
-function createState(items, { currentProject = null, sendPrompt = null } = {}) {
+function createState(items, { currentProject = null, sendPrompt = null, confirm = null } = {}) {
   return {
     allItems: items,
     currentProject,
@@ -18,7 +18,7 @@ function createState(items, { currentProject = null, sendPrompt = null } = {}) {
     marked: new Set(),
     previewOn: true,
     help: false,
-    confirm: null,
+    confirm,
     result: null,
   };
 }
@@ -41,8 +41,11 @@ const clamp = (valor, max) => Math.min(Math.max(0, valor), Math.max(0, max));
 const wrap = (valor, total) => ((valor % total) + total) % total;
 
 // page e previewMax dependem do tamanho da tela, entao vem de quem desenha.
+// Na previa, scroll conta linhas a partir do FIM: zero mostra o mais recente.
 function moveBy(state, delta, { circular = false, previewMax = 0 } = {}) {
-  if (state.focus === 'preview') return { ...state, scroll: clamp(state.scroll + delta, previewMax) };
+  if (state.focus === 'preview') {
+    return { ...state, scroll: clamp(Math.min(state.scroll, previewMax) - delta, previewMax) };
+  }
 
   const { projects, project, sessions, index } = view(state);
 
@@ -108,7 +111,7 @@ function reduceConfirm(state, input, key) {
 // unica excecao e "?" com a busca vazia, que abre a ajuda.
 function reduce(state, { input = '', key = {} }, { page = 10, previewMax = 0 } = {}) {
   if (state.result) return state;
-  if (key.ctrl && (input === 'c' || input === 'd')) return { ...state, result: { action: 'cancel' } };
+  if (key.ctrl && (input === 'c' || input === 'd')) return { ...state, result: { action: 'quit' } };
   if (state.confirm) return reduceConfirm(state, input, key);
   if (state.help) return { ...state, help: false };
 

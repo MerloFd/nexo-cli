@@ -1,18 +1,7 @@
-const readline = require('readline');
-const { flattenFindings, createState, applyKey, render } = require('../scanState');
+const { flattenFindings } = require('../ui/scanState');
 const { isPossiblyActive } = require('./redact');
 const { redactSession } = require('./redactSession');
-const { ALT_SCREEN_ON, ALT_SCREEN_OFF, CURSOR_HIDE, CURSOR_SHOW, frame } = require('../screen');
-
-// Cabecalho (3) + rodape (3) fixos fora da lista navegavel, e cada achado
-// ocupa DUAS linhas de tela (texto + meta), igual a lista de sessoes - sem
-// dividir por 2, o viewport calculado sempre estourava a altura real do
-// terminal com mais de uma duzia de achados, empurrando o cabecalho pra fora
-// da tela e dando a impressao de que as setas nao faziam nada (confirmado
-// ao vivo: com 101 achados reais, a tela so mostrava o rodape, sempre).
-function viewportFor(rows) {
-  return Math.max(1, Math.floor(((rows || 24) - 6) / 2));
-}
+const { loadScreen } = require('../ui/load');
 
 // Agrupa as chaves selecionadas por sessao - uma sessao pode ter varios
 // achados marcados, e cada sessao so deve ser limpa uma vez. Sessao
@@ -59,54 +48,12 @@ function applyRedaction(rows, keys) {
   return { feitas, puladas: [...puladas, ...ocupadas] };
 }
 
-// Mesmo loop de tela alternativa + raw mode do seletor de sessoes e do
-// dashboard de usage - so a tela e a acao final (redact) mudam.
-function runInteractiveScan(results) {
+async function runInteractiveScan(results) {
   const rows = flattenFindings(results);
-  const out = process.stdout;
-  let state = createState(rows, {
-    columns: out.columns || 80,
-    viewport: viewportFor(out.rows),
-    color: !process.env.NO_COLOR,
-  });
+  const { runScan } = await loadScreen('scan');
+  const { action, keys } = await runScan(rows);
 
-  return new Promise((resolve) => {
-    readline.emitKeypressEvents(process.stdin);
-
-    const wasRaw = process.stdin.isRaw;
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    out.write(ALT_SCREEN_ON + CURSOR_HIDE);
-
-    const draw = () => out.write(frame(render(state)));
-    draw();
-
-    const onResize = () => {
-      state = { ...state, columns: Math.max(20, out.columns || 80), viewport: viewportFor(out.rows) };
-      draw();
-    };
-
-    const finish = (redacted) => {
-      process.stdin.removeListener('keypress', onKeypress);
-      out.removeListener('resize', onResize);
-      out.write(CURSOR_SHOW + ALT_SCREEN_OFF);
-      if (process.stdin.isTTY) process.stdin.setRawMode(Boolean(wasRaw));
-      process.stdin.pause();
-      resolve(redacted);
-    };
-
-    function onKeypress(_str, key) {
-      const { state: next, action, keys } = applyKey(state, key || {});
-      state = next;
-
-      if (action === 'cancel') return finish(null);
-      if (action === 'redact') return finish(applyRedaction(rows, keys));
-      if (action === 'move') draw();
-    }
-
-    process.stdin.on('keypress', onKeypress);
-    out.on('resize', onResize);
-  });
+  return action === 'redact' ? applyRedaction(rows, keys) : null;
 }
 
-module.exports = { runInteractiveScan, applyRedaction, viewportFor };
+module.exports = { runInteractiveScan, applyRedaction };

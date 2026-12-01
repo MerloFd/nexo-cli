@@ -1,46 +1,30 @@
-// Tela principal em Ink. Sem JSX de proposito: assim nao existe etapa de build.
-import { createElement as h, useEffect, useRef, useState } from 'react';
-import { Box, Text, render, useApp, useInput, useStdout } from 'ink';
+// Tela principal: projetos, sessoes e previa.
+import { createElement as h, useEffect, useMemo, useRef, useState } from 'react';
+import { stripVTControlCharacters } from 'node:util';
+import { Box, Text, useInput } from 'ink';
 import wrapAnsi from 'wrap-ansi';
+import {
+  ACCENT, AGENT_COLOR, MARKER, MUTED, SELECTED_BG,
+  Dialog, Header, Panel, age, clean, line, runScreen, useResult, useSize, windowed,
+} from './common.mjs';
+import { formatMarkdown } from './markdown.mjs';
+import { SITTING_ROWS, SittingPet, petEnabled } from './pet.mjs';
 import state from './state.js';
 import projects from '../projects.js';
 import preview from '../preview.js';
-import selector from '../selector.js';
+import filter from '../filter.js';
 import i18n from '../i18n.js';
 
 const { createState, view, reduce, highlight } = state;
 const { assignProjects } = projects;
-const { uniqueAgents } = selector;
+const { uniqueAgents } = filter;
 const { t } = i18n;
-
-// Cores das proprias marcas, as mesmas do restante do nexo.
-const AGENT_COLOR = { claude: '#D97757', codex: '#10A37F' };
-const ACCENT = '#7AA2F7';
-const MUTED = '#6B7089';
-const SELECTED_BG = '#2E3350';
-
-// "»" e nao "❯": o segundo cai em fallback de fonte e pisca (ver selector.js).
-const MARKER = '»';
 
 const WIDE = 110;
 const MEDIUM = 70;
 const SIDEBAR = 28;
-
-const limpar = (texto) =>
-  String(texto || '')
-    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-function age(mtime) {
-  const minutos = Math.max(0, Math.floor((Date.now() - mtime) / 60000));
-  if (minutos < 1) return { text: t('age.now'), color: 'green' };
-  if (minutos < 60) return { text: `${minutos}min`, color: 'green' };
-  const horas = Math.floor(minutos / 60);
-  if (horas < 24) return { text: `${horas}h`, color: 'cyan' };
-  const dias = Math.floor(horas / 24);
-  return { text: `${dias}d`, color: dias < 7 ? 'yellow' : MUTED };
-}
+// A lista de projetos fica com pelo menos isto quando a formiga aparece.
+const PROJECT_ROWS = 8;
 
 // Claude reporta o contexto ocupado; Codex, o consumo acumulado. O sufixo
 // impede que os dois numeros parecam comparaveis.
@@ -57,39 +41,10 @@ function size(bytes) {
   return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`;
 }
 
-// Janela rolante que mantem o item selecionado visivel.
-function windowed(lista, index, tamanho) {
-  const inicio = Math.max(0, Math.min(index - Math.floor(tamanho / 2), lista.length - tamanho));
-  return { inicio, itens: lista.slice(inicio, inicio + tamanho) };
-}
-
-const line = (props, ...filhos) => h(Text, { wrap: 'truncate-end', ...props }, ...filhos);
-
 const marked = (texto, query) =>
   highlight(texto, query).map((parte, i) =>
     parte.match ? h(Text, { key: i, color: 'yellow', underline: true }, parte.text) : parte.text
   );
-
-function Panel({ title, info, focused, children, ...box }) {
-  return h(
-    Box,
-    {
-      flexDirection: 'column',
-      borderStyle: 'round',
-      borderColor: focused ? ACCENT : MUTED,
-      paddingX: 1,
-      overflow: 'hidden',
-      ...box,
-    },
-    h(
-      Box,
-      { justifyContent: 'space-between', flexShrink: 0 },
-      line({ bold: true, color: focused ? ACCENT : MUTED }, title),
-      info ? h(Text, { color: MUTED }, info) : null
-    ),
-    children
-  );
-}
 
 function Tabs({ agents, active }) {
   if (agents.length < 2) return null;
@@ -213,17 +168,23 @@ function Sessions({ ui, dados, focused, height, ...box }) {
 
 const quebrar = (texto, largura) => wrapAnsi(texto, largura, { hard: true }).split('\n');
 
-// A previa vira uma lista de linhas ja quebradas na largura do painel, para a
-// rolagem andar linha a linha.
-function previewLines(item, mensagens, largura) {
+// Cabecalho fixo da previa: o que identifica a sessao nao rola junto.
+function previewHead(item, largura) {
   if (!item) return [];
 
-  const linhas = quebrar(item.label, largura).map((texto) => ({ texto, bold: true }));
   const rodape = [item.sessionId.slice(0, 8), size(item.bytes)].filter(Boolean).join(' · ');
-  for (const texto of [...quebrar(item.dir, largura), rodape]) linhas.push({ texto, color: MUTED });
-  if (item.missing) linhas.push({ texto: t('ui.preview.missing'), color: 'yellow' });
-  linhas.push({ texto: '' });
+  return [
+    ...quebrar(item.label, largura).slice(0, 2).map((texto) => ({ texto, bold: true })),
+    ...quebrar(clean(item.dir), largura).slice(0, 2).map((texto) => ({ texto, color: MUTED })),
+    { texto: rodape, color: MUTED },
+    ...(item.missing ? [{ texto: t('ui.preview.missing'), color: 'yellow' }] : []),
+    { texto: '─'.repeat(largura), color: MUTED },
+  ];
+}
 
+// A conversa vira uma lista de linhas ja quebradas na largura do painel, para
+// a rolagem andar linha a linha.
+function previewBody(agent, mensagens, largura) {
   const aviso =
     mensagens === undefined
       ? 'preview.loading'
@@ -232,65 +193,38 @@ function previewLines(item, mensagens, largura) {
         : mensagens.length === 0
           ? 'preview.empty'
           : null;
-  if (aviso) return [...linhas, { texto: t(aviso), color: MUTED }];
+  if (aviso) return [{ texto: t(aviso), color: MUTED }];
 
-  for (const mensagem of mensagens) {
-    const usuario = mensagem.startsWith('> ');
-    linhas.push({
-      texto: usuario ? t('ui.preview.you') : item.agent,
+  const linhas = mensagens.flatMap(({ role, text }) => {
+    const usuario = role === 'user';
+    const autor = {
+      texto: usuario ? t('ui.preview.you') : agent,
       bold: true,
-      color: usuario ? ACCENT : AGENT_COLOR[item.agent],
-    });
-    for (const paragrafo of mensagem.slice(2).split('\n')) {
-      for (const texto of quebrar(limpar(paragrafo), largura)) linhas.push({ texto });
-    }
-    linhas.push({ texto: '' });
-  }
+      color: usuario ? ACCENT : AGENT_COLOR[agent],
+    };
+    const corpo = formatMarkdown(text, largura).map((texto) => ({
+      texto: process.env.NO_COLOR ? stripVTControlCharacters(texto) : texto,
+    }));
+    return [autor, ...corpo, { texto: '' }];
+  });
 
-  return linhas;
+  return linhas.slice(0, -1);
 }
 
-function Preview({ lines, scroll, height, focused, ...box }) {
-  const restam = Math.max(0, lines.length - scroll - height);
+function Preview({ head, body, scroll, height, focused, ...box }) {
+  const acima = Math.max(0, body.length - height - scroll);
+  const linha = (l, key) =>
+    h(Box, { key, flexShrink: 0, height: 1 }, line({ bold: l.bold, color: l.color }, l.texto || ' '));
+
   return h(
     Panel,
-    { title: t('ui.preview.title'), info: restam ? ` ${t('ui.scroll.down', { n: restam })}` : null, focused, ...box },
-    lines
-      .slice(scroll, scroll + height)
-      .map((l, i) =>
-        h(Box, { key: scroll + i, flexShrink: 0, height: 1 }, line({ bold: l.bold, color: l.color }, l.texto || ' '))
-      )
-  );
-}
-
-function Dialog({ title, rows, height }) {
-  return h(
-    Box,
-    { height, alignItems: 'center', justifyContent: 'center' },
-    h(
-      Box,
-      { flexDirection: 'column', borderStyle: 'round', borderColor: ACCENT, paddingX: 3, paddingY: 1 },
-      h(Box, { marginBottom: 1 }, h(Text, { bold: true, color: ACCENT }, title)),
-      rows.map((texto, i) => h(Text, { key: i }, texto || ' '))
-    )
+    { title: t('ui.preview.title'), info: acima ? ` ${t('ui.scroll.up', { n: acima })}` : null, focused, ...box },
+    head.map((l, i) => linha(l, `h${i}`)),
+    body.slice(acima, acima + height).map((l, i) => linha(l, acima + i))
   );
 }
 
 const HELP_KEYS = ['type', 'columns', 'move', 'agent', 'scope', 'preview', 'mark', 'enter', 'esc'];
-
-function useSize() {
-  const { stdout } = useStdout();
-  const medir = () => ({ columns: stdout.columns || 80, rows: stdout.rows || 24 });
-  const [tamanho, setTamanho] = useState(medir);
-
-  useEffect(() => {
-    const onResize = () => setTamanho(medir());
-    stdout.on('resize', onResize);
-    return () => stdout.off('resize', onResize);
-  }, [stdout]);
-
-  return tamanho;
-}
 
 // Recarrega so quando a sessao destacada muda, e ignora resposta que chegou
 // depois de a selecao ja ter andado.
@@ -312,8 +246,7 @@ function usePreview(item, ativo) {
   return carregada.ref === ref ? carregada.mensagens : undefined;
 }
 
-export function App({ items, options, onResult }) {
-  const { exit } = useApp();
+export function App({ items, options, back = false, onResult }) {
   const { columns, rows } = useSize();
   const [ui, setUi] = useState(() => createState(items, options));
   const medidas = useRef({});
@@ -333,25 +266,32 @@ export function App({ items, options, onResult }) {
 
   const larguraPrevia = wide ? Math.floor(columns * 0.36) : columns - (narrow ? 0 : SIDEBAR);
   const mensagens = usePreview(dados.current, mostraPrevia);
-  const linhas = mostraPrevia ? previewLines(dados.current, mensagens, Math.max(10, larguraPrevia - 4)) : [];
+  const larguraTexto = Math.max(10, larguraPrevia - 4);
+  const head = mostraPrevia ? previewHead(dados.current, larguraTexto) : [];
+  const agent = dados.current?.agent;
+  const body = useMemo(
+    () => (mostraPrevia && agent ? previewBody(agent, mensagens, larguraTexto) : []),
+    [mostraPrevia, agent, mensagens, larguraTexto]
+  );
+  const alturaCorpo = Math.max(1, miolo - head.length);
+  // A formiga come no canto inferior esquerdo, se sobrar altura para a lista.
+  const comPet = petEnabled() && !narrow && miolo - SITTING_ROWS >= PROJECT_ROWS;
   medidas.current = {
-    page: ui.focus === 'sessions' ? Math.max(1, Math.floor(miolo / 2)) : miolo,
-    previewMax: Math.max(0, linhas.length - miolo),
+    page: ui.focus === 'sessions' ? Math.max(1, Math.floor(miolo / 2)) : ui.focus === 'preview' ? alturaCorpo : miolo,
+    previewMax: Math.max(0, body.length - alturaCorpo),
   };
 
   useInput((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
 
-  useEffect(() => {
-    if (!ui.result) return;
-    onResult(ui.result);
-    exit();
-  }, [ui.result]);
+  useResult(ui.result, onResult);
+
+  const esc = t(back ? 'ui.exit.back' : 'ui.exit.quit');
 
   let conteudo;
   if (ui.help) {
     conteudo = h(Dialog, {
       title: t('ui.help.title'),
-      rows: [...HELP_KEYS.map((k) => t(`ui.help.${k}`)), '', t('ui.help.close')],
+      rows: [...HELP_KEYS.map((k) => t(`ui.help.${k}`, { esc })), '', t('ui.help.close')],
       height: corpo,
     });
   } else if (ui.confirm) {
@@ -367,23 +307,28 @@ export function App({ items, options, onResult }) {
       Box,
       { height: corpo },
       mostraProjetos
-        ? h(Projects, {
-            dados,
-            query: ui.query,
-            focused: ui.focus === 'projects',
-            height: miolo,
-            width: narrow ? columns : SIDEBAR,
-            flexShrink: 0,
-          })
+        ? h(
+            Box,
+            { flexDirection: 'column', width: narrow ? columns : SIDEBAR, flexShrink: 0 },
+            h(Projects, {
+              dados,
+              query: ui.query,
+              focused: ui.focus === 'projects',
+              height: comPet ? miolo - SITTING_ROWS : miolo,
+              flexGrow: 1,
+            }),
+            comPet ? h(SittingPet) : null
+          )
         : null,
       mostraSessoes
         ? h(Sessions, { ui, dados, focused: ui.focus === 'sessions', height: miolo, flexGrow: 1, flexBasis: 0 })
         : null,
       mostraPrevia
         ? h(Preview, {
-            lines: linhas,
+            head,
+            body,
             scroll: Math.min(ui.scroll, medidas.current.previewMax),
-            height: miolo,
+            height: alturaCorpo,
             focused: ui.focus === 'preview',
             width: larguraPrevia,
             flexShrink: 0,
@@ -392,17 +337,12 @@ export function App({ items, options, onResult }) {
     );
   }
 
-  const dica = t(ui.query ? 'ui.keys.searching' : 'ui.keys.idle');
+  const dica = t(ui.query ? 'ui.keys.searching' : 'ui.keys.idle', { esc });
 
   return h(
     Box,
     { flexDirection: 'column', width: columns, height: altura },
-    h(
-      Box,
-      { justifyContent: 'space-between', paddingX: 1, flexShrink: 0 },
-      h(Text, { bold: true, color: ACCENT }, '◆ nexo'),
-      h(Tabs, { agents: uniqueAgents(items), active: ui.agent })
-    ),
+    h(Header, { title: 'nexo' }, h(Tabs, { agents: uniqueAgents(items), active: ui.agent })),
     h(Search, { query: ui.query, shown: dados.matched.length, total: items.length }),
     conteudo,
     h(
@@ -416,21 +356,13 @@ export function App({ items, options, onResult }) {
 
 export function prepare(rows, cwd) {
   const here = { dir: cwd, here: true };
-  const todas = assignProjects([...rows.map((r) => ({ ...r, label: limpar(r.title || r.summary) })), here]);
+  const todas = assignProjects([...rows.map((r) => ({ ...r, label: clean(r.title || r.summary) })), here]);
   const atual = todas.pop();
   const currentProject = todas.some((i) => i.project === atual.project) ? atual.project : null;
   return { items: todas, currentProject };
 }
 
-export async function runUi(rows, { cwd, sendPrompt }) {
+export function runUi(rows, { cwd, sendPrompt }) {
   const { items, currentProject } = prepare(rows, cwd);
-  let result = { action: 'cancel' };
-
-  const app = render(
-    h(App, { items, options: { currentProject, sendPrompt }, onResult: (r) => (result = r) }),
-    { alternateScreen: true, exitOnCtrlC: false, incrementalRendering: true }
-  );
-  await app.waitUntilExit();
-
-  return result;
+  return runScreen(App, { items, options: { currentProject, sendPrompt } });
 }

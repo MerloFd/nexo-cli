@@ -89,12 +89,14 @@ test('? abre a ajuda so com a busca vazia', () => {
   assert.strictEqual(type(createState(ITEMS), 'a?').query, 'a?');
 });
 
-test('rolagem da previa para no fim', () => {
+test('na previa, subir volta na conversa e para no comeco', () => {
   let state = press(createState(ITEMS), { rightArrow: true });
-  for (let i = 0; i < 5; i++) state = press(state, { downArrow: true }, '', { previewMax: 2 });
+  for (let i = 0; i < 5; i++) state = press(state, { upArrow: true }, '', { previewMax: 2 });
 
   assert.strictEqual(state.scroll, 2);
   assert.strictEqual(state.index, 0);
+  assert.strictEqual(press(state, { downArrow: true }, '', { previewMax: 2 }).scroll, 1);
+  assert.strictEqual(press(state, { end: true }, '', { previewMax: 2 }).scroll, 0, 'end volta ao mais recente');
 });
 
 test('com a previa desligada o foco nao vai para ela', () => {
@@ -115,4 +117,56 @@ test('destaque ignora acento e preserva o texto original', () => {
     { text: 'Sessão', match: true },
     { text: ' nova', match: false },
   ]);
+});
+
+test('setas circulam nas pontas; pageup e pagedown nao', () => {
+  const state = createState(ITEMS);
+
+  assert.strictEqual(press(state, { upArrow: true }).index, 2);
+  assert.strictEqual(press(state, { pageUp: true }).index, 0);
+  assert.strictEqual(press(state, { pageDown: true }, '', { page: 10 }).index, 2);
+  assert.strictEqual(press(state, { end: true }).index, 2);
+  assert.strictEqual(press(press(state, { end: true }), { home: true }).index, 0);
+});
+
+test('ctrl+n e ctrl+p navegam; letras viram busca', () => {
+  const state = createState(ITEMS);
+
+  assert.strictEqual(press(state, { ctrl: true }, 'n').index, 1);
+  assert.strictEqual(press(state, { ctrl: true }, 'p').index, 2);
+  assert.strictEqual(press(state, {}, 'j').query, 'j');
+  assert.strictEqual(press(state, {}, '/').query, '/');
+});
+
+test('backspace e ctrl+u editam a busca', () => {
+  const state = type(createState(ITEMS), 'abc');
+
+  assert.strictEqual(press(state, { backspace: true }).query, 'ab');
+  assert.strictEqual(press(state, { ctrl: true }, 'u').query, '');
+});
+
+test('sem resultado, enter, tab e setas nao fazem nada', () => {
+  const vazio = type(createState(ITEMS), 'zzzz');
+
+  for (const key of [{ return: true }, { tab: true }, { downArrow: true }]) {
+    const state = press(vazio, key);
+    assert.strictEqual(state.result, null);
+    assert.strictEqual(state.marked.size, 0);
+    assert.strictEqual(state.index, 0);
+  }
+});
+
+test('ctrl+c encerra mesmo com busca ou confirmacao abertas', () => {
+  const confirmando = press(createState(ITEMS, { sendPrompt: 'oi' }), { return: true });
+
+  assert.strictEqual(press(type(createState(ITEMS), 'a'), { ctrl: true }, 'c').result.action, 'quit');
+  assert.strictEqual(press(confirmando, { ctrl: true }, 'c').result.action, 'quit');
+});
+
+test('com --send e lote marcado, a confirmacao carrega o lote', () => {
+  let state = press(createState(ITEMS, { sendPrompt: 'oi' }), { tab: true });
+  state = press(state, { tab: true });
+  state = press(press(state, { return: true }), {}, 'S');
+
+  assert.deepStrictEqual(state.result, { action: 'open-batch', items: [{ id: 'um' }, { id: 'dois' }], send: true });
 });
