@@ -1,7 +1,18 @@
+const fs = require('fs');
 const { flattenFindings } = require('../ui/scanState');
 const { isPossiblyActive } = require('./redact');
 const { redactSession } = require('./redactSession');
 const { loadScreen } = require('../ui/load');
+
+// A sessao pode ter voltado a ser usada depois do scan: vale a data do arquivo
+// agora, se ela for mais nova.
+function ultimaEscrita(row) {
+  try {
+    return Math.max(row.mtime, fs.statSync(row.filePath).mtimeMs);
+  } catch {
+    return row.mtime;
+  }
+}
 
 // Agrupa as chaves selecionadas por sessao - uma sessao pode ter varios
 // achados marcados, e cada sessao so deve ser limpa uma vez. Sessao
@@ -25,7 +36,7 @@ function porSessao(rows, keys) {
 
   const alvo = [];
   for (const grupo of grupos.values()) {
-    if (isPossiblyActive(grupo.row.mtime)) puladas.push(grupo.row);
+    if (isPossiblyActive(ultimaEscrita(grupo.row))) puladas.push(grupo.row);
     else alvo.push(grupo);
   }
 
@@ -48,12 +59,14 @@ function applyRedaction(rows, keys) {
   return { feitas, puladas: [...puladas, ...ocupadas] };
 }
 
+// A redacao acontece dentro da tela; o que volta daqui e o resumo dela, para o
+// comando imprimir e decidir o exit code.
 async function runInteractiveScan(results) {
   const rows = flattenFindings(results);
   const { runScan } = await loadScreen('scan');
-  const { action, keys } = await runScan(rows);
+  const { redaction } = await runScan(rows);
 
-  return action === 'redact' ? applyRedaction(rows, keys) : null;
+  return redaction || null;
 }
 
 module.exports = { runInteractiveScan, applyRedaction };

@@ -26,13 +26,13 @@ function redactCodexSession(result, only) {
     // Erro no rollout DEPOIS do banco ja ter sido commitado: estado parcial de
     // verdade, e o relatorio precisa dizer isso em vez de reportar sucesso.
     error: rollout.error,
+    ...(rollout.remaining ? { remaining: rollout.remaining } : {}),
     partial: Boolean(rollout.error) && banco.changed > 0,
   };
 }
 
-// `only` restringe a limpeza aos achados que o usuario marcou na tela
-// interativa; null (o caminho do --redact) cobre todo achado de alta
-// confianca encontrado.
+// `only` sao os achados que o usuario marcou na tela interativa; null (o
+// caminho do --redact) cobre todo achado de alta confianca encontrado.
 function redactSession(result, only = null) {
   if (result.agent === 'codex') return redactCodexSession(result, only);
   return redactFile(result.filePath, { only });

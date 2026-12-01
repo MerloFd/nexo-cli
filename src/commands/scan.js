@@ -2,6 +2,7 @@ const { scanSessions } = require('../scan');
 const { isPossiblyActive } = require('../scan/redact');
 const { redactSession } = require('../scan/redactSession');
 const { runInteractiveScan } = require('../scan/interactive');
+const { flattenFindings } = require('../ui/scanState');
 const { daysAgo } = require('../scanSessions');
 const { t } = require('../i18n');
 
@@ -18,6 +19,9 @@ function redactCandidates(results) {
   );
 }
 
+// Erro ou sobra: o segredo pode continuar em disco.
+const falhou = ({ outcome }) => Boolean(outcome.error || outcome.dbError || outcome.remaining);
+
 function applyRedactions(results) {
   const candidatos = redactCandidates(results);
   // A checagem de mtime continua valendo para os dois agentes: o lock do banco
@@ -32,7 +36,7 @@ function applyRedactions(results) {
   // fechado". Entra na mesma lista de puladas que o mtime alimenta.
   const ocupadas = resultados.filter((e) => e.outcome.dbBusy).map((e) => e.result);
   const feitas = resultados.filter(
-    (e) => !e.outcome.dbBusy && (e.outcome.changed > 0 || e.outcome.error || e.outcome.dbError)
+    (e) => !e.outcome.dbBusy && (e.outcome.changed > 0 || e.outcome.remaining || falhou(e))
   );
 
   return { feitas, puladas: [...puladas, ...ocupadas] };
@@ -130,6 +134,13 @@ function linhaDoResultado(outcome) {
   return t('scan.redact.count', { n: outcome.changed });
 }
 
+function linhaCompleta(outcome) {
+  const base = linhaDoResultado(outcome);
+  return outcome.remaining
+    ? `${base}; ${t('scan.redact.remaining', { n: outcome.remaining.length })}`
+    : base;
+}
+
 function printRedactReport({ feitas, puladas }) {
   console.log('');
 
@@ -143,7 +154,7 @@ function printRedactReport({ feitas, puladas }) {
 
   for (const { result, outcome } of feitas) {
     const rotulo = result.title || result.sessionId.slice(0, 8);
-    console.log(`  ${rotulo}: ${linhaDoResultado(outcome)}`);
+    console.log(`  ${rotulo}: ${linhaCompleta(outcome)}`);
   }
 
   if (puladas.length > 0) {
@@ -160,7 +171,7 @@ function printRedactReport({ feitas, puladas }) {
 // Fecha uma redacao feita pela tela: relatorio e exit code.
 function reportRedaction(redigido) {
   printRedactReport(redigido);
-  return redigido.feitas.some((f) => f.outcome.error) ? 1 : 0;
+  return redigido.feitas.some(falhou) ? 1 : 0;
 }
 
 // A saida legivel por maquina carrega apenas metadado: tipo, contagem e
@@ -206,6 +217,7 @@ function printJson(results, redacted) {
             // true quando o indice foi limpo e o log nao: ainda ha copia do
             // segredo em disco, e quem consome este JSON precisa saber disso.
             partial: Boolean(outcome.partial),
+            notRemoved: outcome.remaining ? outcome.remaining.length : 0,
             error: outcome.error || outcome.dbError || null,
           })),
           skippedPossiblyActive: redacted.puladas.map((r) => r.sessionId),
@@ -219,14 +231,12 @@ function printJson(results, redacted) {
 
 // Tela interativa so entra quando faz sentido: terminal de verdade, nada de
 // --json (saida pra maquina) nem --redact (esse fica com o comportamento
-// direto de sempre, pra automacao/CI) - e so quando ha achado de alta
-// confianca de fato selecionavel, senao a tela abriria vazia a toa.
+// direto de sempre, pra automacao/CI) - e so quando ha achado de fato
+// selecionavel, senao a tela abriria vazia a toa.
 function podeSerInterativo({ json, redact }, results) {
   if (json || redact) return false;
   if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
-  return results.some(
-    (r) => AGENTES_COM_REDACT.has(r.agent) && r.findings.some((f) => f.confidence === 'alta')
-  );
+  return flattenFindings(results).some((row) => row.redactable);
 }
 
 async function run(sessions, { json = false, redact = false } = {}) {
@@ -252,7 +262,7 @@ async function run(sessions, { json = false, redact = false } = {}) {
     if (redacted) printRedactReport(redacted);
   }
 
-  if (redacted) return redacted.feitas.some((f) => f.outcome.error) ? 1 : 0;
+  if (redacted) return redacted.feitas.some(falhou) ? 1 : 0;
 
   // So achado de alta confianca reprova o exit code - baixa/media confianca
   // sao ruido/hash na maioria das vezes (ver scan.group.low.note), e fazer
@@ -261,4 +271,12 @@ async function run(sessions, { json = false, redact = false } = {}) {
   return contar(results, 'alta') > 0 ? 2 : 0;
 }
 
-module.exports = { run, reportRedaction, printReport, printJson, redactCandidates, applyRedactions };
+module.exports = {
+  run,
+  reportRedaction,
+  printReport,
+  printJson,
+  redactCandidates,
+  applyRedactions,
+  linhaDoResultado: linhaCompleta,
+};

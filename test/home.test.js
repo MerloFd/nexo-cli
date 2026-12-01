@@ -151,9 +151,7 @@ test('escolher uma sessao encerra com o resultado', async () => {
   const app = await open();
   try {
     await app.press('\r', '\r');
-    assert.deepStrictEqual(app.results, [
-      { action: 'select', items: [ITEM.ref], send: false, screen: 'sessions', rows: undefined },
-    ]);
+    assert.deepStrictEqual(app.results, [{ action: 'select', items: [ITEM.ref], send: false, screen: 'sessions' }]);
   } finally {
     app.close();
   }
