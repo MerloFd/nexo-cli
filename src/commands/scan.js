@@ -157,6 +157,12 @@ function printRedactReport({ feitas, puladas }) {
   console.log(t('scan.redact.note2'));
 }
 
+// Fecha uma redacao feita pela tela: relatorio e exit code.
+function reportRedaction(redigido) {
+  printRedactReport(redigido);
+  return redigido.feitas.some((f) => f.outcome.error) ? 1 : 0;
+}
+
 // A saida legivel por maquina carrega apenas metadado: tipo, contagem e
 // localizacao. Nunca o valor. Assim ela pode ser agregada por terceiros sem
 // transportar o segredo junto.
@@ -234,9 +240,7 @@ async function run(sessions, { json = false, redact = false } = {}) {
 
   if (podeSerInterativo({ json, redact }, results)) {
     const redigido = await runInteractiveScan(results);
-    if (!redigido) return 0;
-    printRedactReport(redigido);
-    return redigido.feitas.some((f) => f.outcome.error) ? 1 : 0;
+    return redigido ? reportRedaction(redigido) : 0;
   }
 
   const redacted = redact ? applyRedactions(results) : null;
@@ -257,4 +261,4 @@ async function run(sessions, { json = false, redact = false } = {}) {
   return contar(results, 'alta') > 0 ? 2 : 0;
 }
 
-module.exports = { run, printReport, printJson, redactCandidates, applyRedactions };
+module.exports = { run, reportRedaction, printReport, printJson, redactCandidates, applyRedactions };

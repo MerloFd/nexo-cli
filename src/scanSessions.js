@@ -292,7 +292,7 @@ async function scanSessions(projectsDir = DEFAULT_PROJECTS_DIR, { cacheFile } = 
         const cached = previous.get(key);
         if (cached) {
           fresh.set(key, cached);
-          sessions.push({ ...cached, mtime: stat.mtimeMs });
+          sessions.push({ ...cached, dir: normalizeDir(cached.dir), mtime: stat.mtimeMs });
           continue;
         }
 

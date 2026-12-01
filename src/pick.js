@@ -1,10 +1,7 @@
 const readline = require('readline');
 const { daysAgo } = require('./scanSessions');
-const { createState, applyKey, render, syncOffset, previewActive } = require('./selector');
 const { openSession } = require('./backends');
-const { loadPreview } = require('./preview');
-
-const { ALT_SCREEN_ON, ALT_SCREEN_OFF, CURSOR_HIDE, CURSOR_SHOW, frame } = require('./screen');
+const { loadScreen } = require('./ui/load');
 
 function toRows(sessions) {
   return sessions.map((s) => ({
@@ -23,15 +20,6 @@ function toRows(sessions) {
     filePath: s.filePath || null,
     ref: s,
   }));
-}
-
-// linha em branco + cabecalho + linha em branco + caixa de busca (3) + abas
-// de agente + indicadores de rolagem (2) + linha em branco + rodape = 12
-// linhas fixas fora da lista (a linha de abas sempre ocupa espaco, mesmo
-// vazia com um agente so - ver comentario em selector.js/filterBar). Cada
-// sessao ocupa DUAS linhas de tela (titulo + metadados), por isso o /2.
-function viewportFor(rows) {
-  return Math.max(1, Math.floor(((rows || 24) - 12) / 2));
 }
 
 // Abre uma sessao marcada como parte do lote final, disparado pelo Enter.
@@ -53,94 +41,19 @@ function openBatch(items, sendText) {
   return items.map((session, i) => openInBatch(session, { background: i !== last, sendText: sendText || null }));
 }
 
-function pickInteractive(sessions, { sendPrompt = null } = {}) {
-  const rows = toRows(sessions);
-  const out = process.stdout;
-  const batch = [];
+// Traduz o resultado da tela de sessoes no que o CLI faz depois dela. O lote
+// abre aqui; a escolha unica fica para quem chamou.
+function toChoice({ action, items, send }, sendPrompt) {
+  const sendText = send ? sendPrompt : null;
 
-  let state = createState(rows, {
-    viewport: viewportFor(out.rows),
-    columns: out.columns || 80,
-    color: !process.env.NO_COLOR,
-    cwd: process.cwd(),
-    sendPrompt,
-  });
+  if (action === 'select') return { chosen: items[0], batch: [], sendText };
+  const batch = action === 'open-batch' ? openBatch(items, sendText) : [];
+  return { chosen: null, batch, sendText: null };
+}
 
-  return new Promise((resolve) => {
-    readline.emitKeypressEvents(process.stdin);
-
-    // Carregar a previa e I/O assincrono, mas o estado do seletor e sincrono
-    // e puro de proposito (selector.js nao sabe o que e um arquivo). A previa
-    // fica fora do estado, controlada aqui: recarrega so quando o item
-    // destacado muda, e descarta resposta atrasada se a selecao ja andou de
-    // novo antes dela chegar - sem isso, navegar rapido poderia mostrar a
-    // previa de uma sessao que nao e mais a destacada.
-    let previewLines;
-    let previewFor = null;
-    let previewToken = 0;
-
-    function ensurePreview() {
-      if (!previewActive(state)) return;
-      const atual = state.items[state.index];
-      if (!atual || previewFor === atual.sessionId) return;
-
-      previewFor = atual.sessionId;
-      previewLines = undefined;
-      const meuToken = ++previewToken;
-
-      loadPreview(atual.ref).then((linhas) => {
-        if (meuToken !== previewToken) return;
-        previewLines = linhas;
-        draw();
-      });
-    }
-
-    const wasRaw = process.stdin.isRaw;
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    out.write(ALT_SCREEN_ON + CURSOR_HIDE);
-
-    const draw = () => out.write(frame(render(state, previewLines)));
-    draw();
-
-    const onResize = () => {
-      state = syncOffset({
-        ...state,
-        viewport: Math.max(1, viewportFor(out.rows)),
-        columns: Math.max(20, out.columns || 80),
-      });
-      ensurePreview();
-      draw();
-    };
-
-    const finish = (result, sendText = null) => {
-      process.stdin.removeListener('keypress', onKeypress);
-      out.removeListener('resize', onResize);
-      out.write(CURSOR_SHOW + ALT_SCREEN_OFF);
-      if (process.stdin.isTTY) process.stdin.setRawMode(Boolean(wasRaw));
-      process.stdin.pause();
-      resolve({ chosen: result, batch, sendText });
-    };
-
-    function onKeypress(_str, key) {
-      const { state: next, action, items, send } = applyKey(state, key || {});
-      state = next;
-
-      if (action === 'cancel') return finish(null);
-      if (action === 'select') return finish(state.items[state.index].ref, send ? sendPrompt : null);
-      if (action === 'open-batch') {
-        batch.push(...openBatch(items, send ? sendPrompt : null));
-        return finish(null);
-      }
-      if (action === 'move') {
-        ensurePreview();
-        draw();
-      }
-    }
-
-    process.stdin.on('keypress', onKeypress);
-    out.on('resize', onResize);
-  });
+async function pickInteractive(sessions, { sendPrompt = null } = {}) {
+  const { runUi } = await loadScreen('app');
+  return toChoice(await runUi(toRows(sessions), { cwd: process.cwd(), sendPrompt }), sendPrompt);
 }
 
 function printPlainList(sessions) {
@@ -178,4 +91,4 @@ function pickSession(sessions, opts) {
   return pickNonInteractive(sessions);
 }
 
-module.exports = { pickSession, printPlainList, toRows, viewportFor, openInBatch, openBatch };
+module.exports = { pickSession, printPlainList, toRows, toChoice, openInBatch, openBatch };

@@ -7,7 +7,7 @@ const path = require('path');
 process.env.NEXO_NO_CACHE = '1';
 
 const { scanSessions } = require('../src/scanSessions');
-const { filterItems } = require('../src/selector');
+const { filterItems } = require('../src/filter');
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nexo-title-'));

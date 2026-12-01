@@ -1,0 +1,180 @@
+// Tela do "nexo scan": achados a esquerda, detalhe a direita. Nunca mostra o
+// valor encontrado, so a versao mascarada.
+import { createElement as h, useRef, useState } from 'react';
+import { Box, Text, useInput } from 'ink';
+import wrapAnsi from 'wrap-ansi';
+import {
+  ACCENT, AGENT_COLOR, MARKER, MUTED, SELECTED_BG,
+  Dialog, Header, Panel, age, clean, line, runScreen, useResult, useSize, windowed,
+} from './common.mjs';
+import { SIDE_ROWS, SidePet, sidePetFits } from './pet.mjs';
+import state from './scanState.js';
+import i18n from '../i18n.js';
+
+const { createState, reduce } = state;
+const { t } = i18n;
+
+const WIDE = 100;
+const MASKED_IN_DIALOG = 6;
+
+const CONFIDENCE = {
+  alta: { color: 'red', tag: 'scan.tag.alta' },
+  media: { color: 'yellow', tag: 'scan.tag.media' },
+  baixa: { color: MUTED, tag: 'scan.tag.baixa' },
+};
+
+// firstLine 0 = veio do titulo/resumo da sessao, nao de uma linha do arquivo
+// (ver scanMetadata em scan/index.js).
+const where = (row) =>
+  row.firstLine > 0 ? t('scan.lineLabel', { n: row.firstLine }) : t('scan.metadataLabel');
+
+const times = (row) => (row.occurrences > 1 ? ` (${row.occurrences}x)` : '');
+
+function Counts({ rows }) {
+  return h(
+    Box,
+    { gap: 2 },
+    Object.entries(CONFIDENCE).map(([id, { color, tag }]) =>
+      h(Text, { key: id, color }, `${t(tag)} ${rows.filter((r) => r.confidence === id).length}`)
+    )
+  );
+}
+
+function Findings({ ui, height, ...box }) {
+  const { inicio, itens } = windowed(ui.rows, ui.index, Math.max(1, Math.floor(height / 2)));
+
+  return h(
+    Panel,
+    {
+      title: t('ui.scan.findings'),
+      info: ui.rows.length ? ` ${ui.index + 1}/${ui.rows.length}` : null,
+      focused: true,
+      ...box,
+    },
+    ui.rows.length === 0 ? line({ color: MUTED }, t('scan.clean')) : null,
+    itens.map((row, i) => {
+      const selecionado = inicio + i === ui.index;
+      const { color, tag } = CONFIDENCE[row.confidence];
+
+      return h(
+        Box,
+        { key: row.key, flexShrink: 0, backgroundColor: selecionado ? SELECTED_BG : undefined },
+        h(
+          Box,
+          { flexDirection: 'column', width: 2, flexShrink: 0 },
+          h(Text, { color: ACCENT }, selecionado ? MARKER : ' '),
+          h(Text, { color: 'green' }, ui.marked.has(row.key) ? '✓' : ' ')
+        ),
+        h(
+          Box,
+          { flexDirection: 'column', flexGrow: 1, flexBasis: 0 },
+          line(
+            { bold: selecionado },
+            h(Text, { color, bold: true }, t(tag).padEnd(5)),
+            `${row.label}  ${row.masked}${times(row)}`
+          ),
+          line(
+            { color: MUTED },
+            h(Text, { color: AGENT_COLOR[row.agent] }, row.agent),
+            ` · ${clean(row.title)}`
+          )
+        )
+      );
+    })
+  );
+}
+
+function Detail({ row, width, ...box }) {
+  if (!row) return null;
+  const { color, tag } = CONFIDENCE[row.confidence];
+  const largura = Math.max(10, width - 4);
+  const texto = (conteudo, props = {}) =>
+    wrapAnsi(clean(conteudo), largura, { hard: true })
+      .split('\n')
+      .map((l, i) => h(Box, { key: `${conteudo}:${i}`, flexShrink: 0 }, line(props, l)));
+  const campo = (nome, valor) => [
+    h(Box, { key: nome, marginTop: 1, flexShrink: 0 }, line({ color: ACCENT, bold: true }, nome)),
+    ...texto(valor),
+  ];
+
+  const nota = row.redactable
+    ? ['ui.scan.redactable', 'scan.redact.note1', 'scan.redact.note2']
+    : [row.confidence === 'media' ? 'ui.scan.review' : 'ui.scan.reviewOnly'];
+
+  return h(
+    Panel,
+    { title: t('ui.scan.detail'), width, ...box },
+    ...texto(row.label, { bold: true }),
+    h(Box, { flexShrink: 0 }, line(null, h(Text, { color, bold: true }, t(tag)), `  ${row.masked}${times(row)}`)),
+    campo(t('ui.scan.session'), `${clean(row.title)} · ${row.agent} · ${age(row.mtime).text}`),
+    campo(t('ui.scan.folder'), row.dir),
+    campo(t('ui.scan.where'), where(row)),
+    row.filePath ? campo(t('ui.scan.file'), row.filePath) : null,
+    h(Box, { marginTop: 1, flexDirection: 'column', flexShrink: 0 },
+      nota.flatMap((chave) => texto(t(chave), { color: row.redactable ? 'yellow' : MUTED }))
+    )
+  );
+}
+
+export function ScanApp({ rows: achados, back = false, onResult }) {
+  const { columns, rows } = useSize();
+  const [ui, setUi] = useState(() => createState(achados));
+  const medidas = useRef({});
+
+  const altura = Math.max(10, rows - 1);
+  const corpo = altura - 2;
+  const miolo = corpo - 3;
+  // A formiga procura com a lupa no canto inferior esquerdo, se couber.
+  const comPet = sidePetFits(miolo);
+  const alturaLista = comPet ? miolo - SIDE_ROWS : miolo;
+  medidas.current = { page: Math.max(1, Math.floor(alturaLista / 2)) };
+
+  useInput((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
+  useResult(ui.result, onResult);
+
+  let conteudo;
+  if (ui.confirm) {
+    const alvos = ui.rows.filter((r) => ui.confirm.keys.includes(r.key));
+    const resto = alvos.length - MASKED_IN_DIALOG;
+    conteudo = h(Dialog, {
+      title: t('scan.interactive.confirmQuestion', { n: alvos.length }),
+      rows: [
+        ...alvos.slice(0, MASKED_IN_DIALOG).map((r) => `${r.masked}  ${r.label}`),
+        ...(resto > 0 ? [t('usage.more', { n: resto }).trim()] : []),
+        '',
+        t('ui.confirm.options'),
+      ],
+      height: corpo,
+    });
+  } else {
+    const wide = columns >= WIDE;
+    conteudo = h(
+      Box,
+      { height: corpo },
+      h(
+        Box,
+        { flexDirection: 'column', flexGrow: 1, flexBasis: 0 },
+        h(Findings, { ui, height: alturaLista, flexGrow: 1 }),
+        comPet ? h(SidePet, { scene: 'searching' }) : null
+      ),
+      wide ? h(Detail, { row: ui.rows[ui.index], width: Math.floor(columns * 0.42), flexShrink: 0 }) : null
+    );
+  }
+
+  return h(
+    Box,
+    { flexDirection: 'column', width: columns, height: altura },
+    h(Header, { title: 'nexo scan' }, h(Counts, { rows: ui.rows })),
+    conteudo,
+    h(
+      Box,
+      { paddingX: 1, flexShrink: 0 },
+      ui.marked.size ? h(Text, { color: 'green' }, `${t('ui.marked', { n: ui.marked.size })}   `) : null,
+      line({ color: MUTED }, t('scan.interactive.footer', { esc: t(back ? 'ui.exit.back' : 'ui.exit.quit') }))
+    )
+  );
+}
+
+export function runScan(rows) {
+  return runScreen(ScanApp, { rows });
+}

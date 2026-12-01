@@ -3,7 +3,7 @@ const os = require('os');
 const path = require('path');
 const readline = require('readline');
 
-const { RULES, isPlaceholder } = require('./patterns');
+const { RULES, isPlaceholder, isCodeValue } = require('./patterns');
 const { entropyFindings, shannon } = require('./entropy');
 const cache = require('../cache');
 
@@ -45,17 +45,53 @@ function matchRules(text) {
       // O grupo mais especifico da regra e o valor sensivel; sem grupo, o
       // proprio casamento ja e o segredo.
       const value = match[match.length - 1] || match[1] || match[0];
-      if (isPlaceholder(value)) continue;
-      if (REGRAS_GENERICAS.has(rule.id) && shannon(value) < MIN_ENTROPY_GENERICA) continue;
+      // O cabecalho PEM tem espacos e hifens que os filtros de valor recusariam.
+      if (!rule.id.startsWith('private-key') && isPlaceholder(value)) continue;
+      if (REGRAS_GENERICAS.has(rule.id) && (isCodeValue(value) || shannon(value) < MIN_ENTROPY_GENERICA)) continue;
 
-      found.push({ rule: rule.id, label: rule.label, confidence: rule.confidence || 'media', value });
+      found.push({ rule: rule.id, label: rule.label, ...classify(rule, value) });
     }
   }
 
-  return found;
+  // A regra generica casa de novo o que uma regra de formato ja identificou.
+  const certos = found.filter((f) => f.confidence === 'alta').map((f) => f.value);
+  return found.filter((f) => f.confidence === 'alta' || !certos.some((v) => f.value.includes(v)));
 }
 
-async function scanFile(filePath, { maxLineLength = 20000 } = {}) {
+// A chave anon do Supabase (e similares) e publica por natureza, e um token
+// vencido nao abre mais nada: nenhum dos dois merece alta confianca.
+function classify(rule, value) {
+  const padrao = { confidence: rule.confidence || 'media', value };
+  if (rule.id !== 'jwt') return padrao;
+
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(value.split('.')[1], 'base64url').toString('utf8'));
+  } catch {
+    return padrao;
+  }
+  if (payload.role === 'anon') return { value, confidence: 'baixa', label: 'JWT publico (anon)' };
+  if (typeof payload.exp === 'number' && payload.exp * 1000 < Date.now()) {
+    return { value, confidence: 'media', label: 'JWT vencido' };
+  }
+  return padrao;
+}
+
+// Troca toda credencial reconhecida por [REDACTED] antes de o texto sair do
+// nexo (por exemplo, para um agente).
+function scrub(text) {
+  const semChaves = String(text).replace(
+    /-----BEGIN [^-\n]*PRIVATE KEY[^-\n]*-----[\s\S]*?(?:-----END [^-\n]*-----|$)/g,
+    '[REDACTED]'
+  );
+  const valores = [...matchRules(semChaves), ...entropyFindings(semChaves)].map((f) => f.value);
+
+  return valores
+    .sort((a, b) => b.length - a.length)
+    .reduce((saida, valor) => saida.split(valor).join('[REDACTED]'), semChaves);
+}
+
+async function scanFile(filePath) {
   const findings = [];
   let stream;
   let rl;
@@ -69,12 +105,14 @@ async function scanFile(filePath, { maxLineLength = 20000 } = {}) {
       lineNumber++;
       if (!raw) continue;
 
-      // Linhas gigantescas sao conteudo de arquivo colado ou saida de
-      // ferramenta; varrer o bloco inteiro custa caro e o inicio ja denuncia.
-      const cortada = raw.length > maxLineLength ? raw.slice(0, maxLineLength) : raw;
-      const line = unescapeJson(cortada);
+      const line = unescapeJson(raw);
+      const porRegra = matchRules(line);
+      // Um valor ja identificado por regra nao entra de novo como "entropia".
+      const soltos = entropyFindings(line).filter(
+        (e) => !porRegra.some((r) => r.value.includes(e.value) || e.value.includes(r.value))
+      );
 
-      for (const hit of [...matchRules(line), ...entropyFindings(line)]) {
+      for (const hit of [...porRegra, ...soltos]) {
         findings.push({
           line: lineNumber,
           rule: hit.rule,
@@ -161,6 +199,9 @@ function groupFindings(findings) {
   );
 }
 
+// Mudou regra, o resultado guardado de um arquivo intacto deixa de valer.
+const RULES_VERSION = 2;
+
 // Sessao encerrada nunca mais muda, e a maioria das sessoes de verdade nao
 // tem segredo nenhum - sem cache, "nexo scan" relia o arquivo inteiro toda
 // vez so pra achar zero findings de novo. Chavear por mtime+tamanho (igual
@@ -178,7 +219,7 @@ async function scanSessions(sessions, { onProgress, cacheFile = SCAN_CACHE_FILE 
     let key = null;
     try {
       const stat = fs.statSync(session.filePath);
-      key = cache.keyFor(session.filePath, stat);
+      key = `${cache.keyFor(session.filePath, stat)}|r${RULES_VERSION}`;
       const entry = usaCache ? cacheAtual.get(key) : null;
       findings = entry ? entry.findings : await scanFile(session.filePath);
     } catch {
@@ -212,4 +253,4 @@ async function scanSessions(sessions, { onProgress, cacheFile = SCAN_CACHE_FILE 
   return results.sort((a, b) => b.mtime - a.mtime);
 }
 
-module.exports = { scanSessions, scanFile, scanMetadata, groupFindings, mask, matchRules, SCAN_CACHE_FILE };
+module.exports = { scanSessions, scanFile, scanMetadata, groupFindings, mask, matchRules, scrub, SCAN_CACHE_FILE };

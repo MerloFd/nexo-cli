@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { createState, applyKey, move, togglePeriodo, drillIn, drillOut, rowsFor, renderDashboard } = require('../src/usageState');
+const { createState, view, reduce, rowsFor } = require('../src/ui/usageState');
 const { emptyTotals, addTotals } = require('../src/usage/collect');
 
 function totals(input) {
@@ -18,134 +18,64 @@ const SAMPLES = [
   amostra('2026-09-21', 'claude', 'sonnet', 'C:\\DEV\\Alpha', 200),
 ];
 
-test('rowsFor agrupa por dia, ordenado cronologicamente', () => {
+const press = (state, key = {}, input = '', context) => reduce(state, { input, key }, context);
+
+test('a primeira linha e o intervalo inteiro, depois do mais recente ao mais antigo', () => {
   const rows = rowsFor(SAMPLES, 'dia');
-  assert.deepStrictEqual(rows.map((r) => r.key), ['2026-09-20', '2026-09-21']);
-  assert.strictEqual(rows[0].total, 150, 'soma as duas amostras do mesmo dia');
+
+  assert.deepStrictEqual(rows.map((r) => r.key), [null, '2026-09-21', '2026-09-20']);
+  assert.deepStrictEqual(rows.map((r) => r.total), [350, 200, 150]);
 });
 
-test('move nao passa dos limites da lista de linhas', () => {
-  let state = createState(SAMPLES, { periodo: 'dia' });
-  state = move(state, -5);
-  assert.strictEqual(state.index, 0, 'nao vai antes do primeiro');
+test('o detalhamento segue o periodo destacado', () => {
+  const inicio = view(createState(SAMPLES));
+  assert.strictEqual(inicio.scope.length, 3);
+  assert.strictEqual(inicio.total, 350);
 
-  state = move(state, 10);
-  assert.strictEqual(state.index, 1, 'para no ultimo, nao estoura');
+  const dia = view(press(createState(SAMPLES), { downArrow: true }));
+  assert.strictEqual(dia.current.key, '2026-09-21');
+  assert.strictEqual(dia.total, 200);
 });
 
-test('togglePeriodo alterna dia/semana e zera o indice destacado', () => {
-  let state = createState(SAMPLES, { periodo: 'dia' });
-  state = move(state, 1);
-  assert.strictEqual(state.index, 1);
+test('a navegacao nao passa dos limites', () => {
+  let state = press(createState(SAMPLES), { upArrow: true });
+  assert.strictEqual(state.index, 0);
 
-  state = togglePeriodo(state);
+  state = press(state, { end: true });
+  state = press(state, { downArrow: true });
+  assert.strictEqual(state.index, 2);
+});
+
+test('tab alterna dia/semana e volta ao topo', () => {
+  const state = press(press(createState(SAMPLES), { downArrow: true }), { tab: true });
+
   assert.strictEqual(state.periodo, 'semana');
-  assert.strictEqual(state.index, 0, 'indice do dia nao faz sentido pra semana');
+  assert.strictEqual(state.index, 0);
+  assert.strictEqual(press(state, { tab: true }).periodo, 'dia');
 });
 
-test('drillIn entra no dia destacado, drillOut sai', () => {
-  let state = createState(SAMPLES, { periodo: 'dia' });
-  state = move(state, 1); // destaca 2026-09-21
+test('no detalhamento as setas rolam, ate o limite', () => {
+  let state = press(createState(SAMPLES), { return: true });
+  assert.strictEqual(state.focus, 'detail');
 
-  const dentro = drillIn(state);
-  assert.strictEqual(dentro.drillKey, '2026-09-21');
-
-  const fora = drillOut(dentro);
-  assert.strictEqual(fora.drillKey, null);
+  for (let i = 0; i < 5; i++) state = press(state, { downArrow: true }, '', { detailMax: 3 });
+  assert.strictEqual(state.scroll, 3);
+  assert.strictEqual(state.index, 0);
 });
 
-test('drillIn em lista vazia nao quebra, so nao faz nada', () => {
-  const state = createState([], { periodo: 'dia' });
-  const result = drillIn(state);
-  assert.strictEqual(result.drillKey, null);
+test('esc volta do detalhamento antes de sair', () => {
+  const dentro = press(createState(SAMPLES), { rightArrow: true });
+  const fora = press(dentro, { escape: true });
+
+  assert.strictEqual(fora.focus, 'periods');
+  assert.strictEqual(fora.result, null);
+  assert.strictEqual(press(fora, { escape: true }).result.action, 'cancel');
+  assert.strictEqual(press(dentro, { ctrl: true }, 'c').result.action, 'quit');
 });
 
-test('applyKey: Enter entra no drill, Esc sai dele antes de cancelar', () => {
-  let state = createState(SAMPLES, { periodo: 'dia' });
+test('sem amostras nada quebra', () => {
+  const state = press(createState([]), { downArrow: true });
 
-  let result = applyKey(state, { name: 'return' });
-  assert.strictEqual(result.action, 'move');
-  assert.ok(result.state.drillKey, 'Enter fez o drill');
-
-  result = applyKey(result.state, { name: 'escape' });
-  assert.strictEqual(result.action, 'move', 'primeiro Esc so sai do drill');
-  assert.strictEqual(result.state.drillKey, null);
-
-  result = applyKey(result.state, { name: 'escape' });
-  assert.strictEqual(result.action, 'cancel', 'segundo Esc, sem drill pendente, cancela de vez');
-});
-
-test('applyKey: Tab alterna periodo, Ctrl+C cancela de qualquer estado', () => {
-  const state = createState(SAMPLES, { periodo: 'dia' });
-
-  const alternado = applyKey(state, { name: 'tab' });
-  assert.strictEqual(alternado.state.periodo, 'semana');
-
-  const cancelado = applyKey(state, { name: 'c', ctrl: true });
-  assert.strictEqual(cancelado.action, 'cancel');
-});
-
-test('renderDashboard mostra a linha destacada e as dicas de tecla', () => {
-  const state = createState(SAMPLES, { periodo: 'dia', color: false, columns: 100 });
-  const out = renderDashboard(state);
-
-  assert.ok(out.includes('2026-09-20'));
-  assert.ok(out.includes('2026-09-21'));
-  assert.ok(out.includes('» '), 'a primeira linha comeca destacada');
-  assert.ok(out.includes('drill into a day'));
-});
-
-test('linha destacada vira barra inteira', () => {
-  const { HIGHLIGHT } = require('../src/selector');
-  const state = createState(SAMPLES, { periodo: 'dia', color: true, columns: 100 });
-  const out = renderDashboard(state);
-
-  const selecionada = out.split('\n').find((l) => l.includes('» '));
-  assert.ok(selecionada.includes(HIGHLIGHT), 'a linha toda vira barra, nao so o texto');
-});
-
-test('renderDashboard mostra o percentual de cada dia em relacao ao total geral, nao so a barra relativa', () => {
-  const state = createState(SAMPLES, { periodo: 'dia', color: false, columns: 100 });
-  const out = renderDashboard(state);
-
-  // Total geral = 350 (100+50+200). 2026-09-20 soma 150 (43%), 2026-09-21 soma 200 (57%).
-  assert.ok(out.includes('43% of total'), 'da pra saber que fatia do total aquele dia representa');
-  assert.ok(out.includes('57% of total'));
-});
-
-test('renderDrill mostra o percentual em relacao ao total DAQUELE dia, nao ao total geral', () => {
-  let state = createState(SAMPLES, { periodo: 'dia', color: false, columns: 100 });
-  state = move(state, 1); // 2026-09-21, unica amostra do dia = 200
-  state = drillIn(state);
-
-  const out = renderDashboard(state);
-  assert.ok(out.includes('100% of total'), 'unico agente/modelo/projeto daquele dia = 100% do dia');
-});
-
-test('viewport curto rola a lista mas mantem resumo e rodape visiveis', () => {
-  const muitosDias = Array.from({ length: 8 }, (_, i) =>
-    amostra(`2026-09-${String(i + 1).padStart(2, '0')}`, 'claude', 'sonnet', 'C:\\DEV\\Alpha', 10)
-  );
-
-  let state = createState(muitosDias, { periodo: 'dia', color: false, columns: 100, viewport: 3 });
-  const out = renderDashboard(state);
-
-  assert.ok(out.includes('Total:'), 'resumo continua visivel com viewport curto');
-  assert.ok(out.includes('drill into a day'), 'rodape continua visivel');
-  assert.ok(out.includes('below'), 'indicador de rolagem aparece quando sobra linha');
-  assert.ok(!out.includes('2026-09-08'), 'linha fora do viewport nao aparece ainda');
-
-  state = move(state, 7); // vai pro ultimo dia
-  const depois = renderDashboard(state);
-  assert.ok(depois.includes('above'), 'rolou, agora mostra indicador pra cima');
-  assert.ok(depois.includes('2026-09-08'), 'a linha destacada ficou visivel de novo');
-});
-
-test('renderDashboard no drill mostra so o recorte daquele dia', () => {
-  let state = createState(SAMPLES, { periodo: 'dia', color: false, columns: 100 });
-  state = drillIn(state);
-
-  const out = renderDashboard(state);
-  assert.ok(out.includes(state.drillKey));
-  assert.ok(out.includes('back to the full range'));
+  assert.strictEqual(state.index, 0);
+  assert.strictEqual(view(state).total, 0);
 });

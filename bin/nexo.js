@@ -3,16 +3,19 @@ const { daysAgo } = require('../src/scanSessions');
 const { scanAll } = require('../src/agents');
 const { pickSession, printPlainList } = require('../src/pick');
 const { openSession } = require('../src/backends');
-const { filterItems } = require('../src/selector');
+const { filterItems } = require('../src/filter');
 const { t } = require('../src/i18n');
 
 const HELP = `nexo - sessions from terminal AI agents, all in one place
 
 Usage:
-  nexo                list the sessions and open the one you pick
-  nexo <term>         open the list already filtered
+  nexo                open the home screen
+  nexo sessions       list the sessions and open the one you pick
+  nexo <term>         open the session list already filtered
   nexo scan           look for credentials leaked into the session logs
   nexo usage          token usage overview
+  nexo ask            ask your agent about your sessions
+  nexo mcp            serve the read-only session tools to an agent (MCP, stdio)
   nexo --help         this help
 
 Options:
@@ -25,14 +28,18 @@ Options:
 
 In the list:
   type                searches right away, no prefix needed
-  arrows, ctrl+p/n    move
-  ctrl+a              switch between every folder and the current one
-  enter               open the session
+  left/right          switch between projects, sessions and preview
+  up/down, ctrl+p/n   move, or scroll the preview
+  ctrl+left/right     cycle the agent filter tab
+  ctrl+a              switch between every project and the current one
+  ctrl+t              show or hide the preview
   tab                 mark the session (repeat on more), enter opens them all
+  enter               open the session
+  ?                   help
   esc                 clears the search; with it empty, quits
 `;
 
-const COMMANDS = new Set(['scan', 'usage']);
+const COMMANDS = new Set(['sessions', 'scan', 'usage', 'ask', 'mcp']);
 
 function parseArgs(argv) {
   const flags = { list: false, json: false, help: false, open: null, week: false, redact: false, send: null };
@@ -83,6 +90,22 @@ async function main() {
     return;
   }
 
+  // Nenhum dos dois precisa da lista pronta, e o MCP so pode escrever o
+  // protocolo no stdout.
+  if (command === 'mcp') {
+    await require('../src/mcp/server').serve();
+    return;
+  }
+  if (command === 'ask') {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      console.error(t('cli.askNeedsTerminal'));
+      process.exitCode = 1;
+      return;
+    }
+    await require('../src/home').openAsk();
+    return;
+  }
+
   const all = await scanAll();
   if (all.length === 0) {
     console.error(t('cli.noSessions'));
@@ -103,6 +126,23 @@ async function main() {
   }
 
   const sessions = query ? filterItems(all, query) : all;
+
+  // A tela inicial so aparece num "nexo" puro em um terminal de verdade: com
+  // termo, flag de saida ou pipe, o comportamento direto continua o mesmo.
+  const interativo = process.stdin.isTTY && process.stdout.isTTY;
+  if (interativo && !command && !query && !flags.json && !flags.list) {
+    const { choice, redaction } = await require('../src/home').openHome(all, {
+      sendPrompt: flags.send,
+      periodo: flags.week ? 'semana' : 'dia',
+    });
+    if (choice) finishPick(choice);
+    if (redaction) {
+      const { applyRedaction } = require('../src/scan/interactive');
+      const { reportRedaction } = require('../src/commands/scan');
+      process.exitCode = reportRedaction(applyRedaction(redaction.rows, redaction.keys));
+    }
+    return;
+  }
 
   if (command === 'scan') {
     process.exitCode = await require('../src/commands/scan').run(sessions, { json: flags.json, redact: flags.redact });
@@ -142,8 +182,10 @@ async function main() {
     return;
   }
 
-  const { chosen, batch, sendText } = await pickSession(sessions, { sendPrompt: flags.send });
+  finishPick(await pickSession(sessions, { sendPrompt: flags.send }));
+}
 
+function finishPick({ chosen, batch, sendText }) {
   // O lote (Tab pra marcar, Enter pra abrir tudo de uma vez) so existe depois
   // que o seletor fecha, porque a tela estava em modo alternativo ate agora;
   // o relatorio so sai aqui.

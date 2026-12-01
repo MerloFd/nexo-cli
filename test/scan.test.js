@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { scanFile, scanSessions, groupFindings, mask, matchRules } = require('../src/scan');
+const { scanFile, scanSessions, groupFindings, mask, matchRules, scrub } = require('../src/scan');
 const { isPlaceholder } = require('../src/scan/patterns');
 const { shannon, entropyFindings } = require('../src/scan/entropy');
 
@@ -25,6 +25,7 @@ const FAKE = {
   google: `AI${'za'}${repetir('W', 35)}`,
   jwt: [b64({ alg: 'HS256' }), b64({ sub: '1234567890' }), repetir('Q', 20)].join('.'),
   conexao: `my${'sql'}://raiz:${SENHA_FALSA}@db.interno:3306/loja`,
+  pemBody: `MII${repetir('Q', 60)}`,
 };
 
 function escrever(linhas) {
@@ -45,7 +46,7 @@ test('reconhece credenciais de formato conhecido', () => {
   assert.ok(regras(`g ${FAKE.google}`).includes('google-api-key'));
   assert.ok(regras(`t ${FAKE.jwt}`).includes('jwt'));
   assert.ok(regras(`db ${FAKE.conexao}`).includes('connection-string'));
-  assert.ok(regras('-----BEGIN RSA PRIVATE KEY-----').includes('private-key'));
+  assert.ok(regras(`-----BEGIN RSA PRIVATE KEY-----\n${FAKE.pemBody}`).includes('private-key'));
 });
 
 test('pega credencial literal de banco no codigo', () => {
@@ -214,4 +215,99 @@ test('scanSessions tambem cacheia o "nada encontrado" - nao so os achados', asyn
   assert.strictEqual(leituras.mock.calls.length, 1, 'sessao limpa tambem entra no cache, nao so a com achado');
 
   fs.rmSync(cacheFile, { force: true });
+});
+
+test('reconhece os provedores acrescentados', () => {
+  const casos = {
+    'gitlab-token': `gl${'pat-'}${repetir('Q', 20)}`,
+    'npm-token': `np${'m_'}${repetir('Q', 36)}`,
+    'huggingface-token': `h${'f_'}${repetir('Q', 34)}`,
+    'groq-key': `gs${'k_'}${repetir('Q', 52)}`,
+    'supabase-key': `sb${'_secret_'}${repetir('Q', 31)}`,
+    'stripe-webhook': `wh${'sec_'}${repetir('Q', 32)}`,
+    'google-oauth-secret': `GOC${'SPX-'}${repetir('Q', 28)}`,
+    'sendgrid-key': `S${'G.'}${repetir('Q', 22)}.${repetir('W', 43)}`,
+    'mercadopago-token': `APP_${'USR-'}${repetir('7', 16)}-010203-${repetir('a', 32)}-${repetir('7', 9)}`,
+    'digitalocean-token': `dop${'_v1_'}${repetir('a', 64)}`,
+    'shopify-token': `shp${'at_'}${repetir('a', 32)}`,
+    'telegram-token': `${repetir('7', 10)}:A${'A'}${repetir('Q', 33)}`,
+    'discord-webhook': `https://discord.com/api/web${'hooks'}/123456/${repetir('Q', 68)}`,
+    'slack-webhook': `https://hooks.slack.com/serv${'ices'}/T0000QQQ/B0000QQQ/${repetir('Q', 24)}`,
+    'aws-secret-key': `aws_secret_access_key = ${repetir('Qw', 20)}`,
+    'laravel-app-key': `APP_${'KEY'}=base64:${repetir('Q', 43)}=`,
+  };
+
+  for (const [regra, texto] of Object.entries(casos)) {
+    const achado = matchRules(texto).find((f) => f.rule === regra);
+    assert.ok(achado, `nao reconheceu ${regra}`);
+    assert.strictEqual(achado.confidence, 'alta', regra);
+  }
+});
+
+test('atribuicao pega prefixo, JSON e array do PHP', () => {
+  for (const texto of [
+    `MAIL_PASSWORD=${SENHA_FALSA}`,
+    `"password": "${SENHA_FALSA}"`,
+    `'client_secret' => '${SENHA_FALSA}'`,
+    `AUTH_TOKEN: ${SENHA_FALSA}`,
+  ]) {
+    assert.deepStrictEqual(regras(texto), ['assignment'], texto);
+  }
+});
+
+test('codigo e saida de ferramenta nao viram atribuicao', () => {
+  for (const texto of [
+    'password: process.env.DB_PASSWORD',
+    "'password' => 'required|min:8|confirmed'",
+    'token = config.services.stripe_key',
+    'SECRET: STRIPE_SECRET_KEY',
+    'senha: 30:DB_PASSWORD=Zx9Kq2Lm',
+    'API_KEY=__SUA_CHAVE__',
+  ]) {
+    assert.deepStrictEqual(regras(texto), [], texto);
+  }
+});
+
+test('regiao e outras variaveis perto de palavra sensivel nao sao entropia', () => {
+  assert.strictEqual(entropyFindings('secret AWS_DEFAULT_REGION=sa-east-1-zona-b').length, 0);
+});
+
+test('cabecalho de chave sem o corpo e so media confianca', () => {
+  const [achado] = matchRules('o scan procura -----BEGIN RSA PRIVATE KEY----- no texto');
+
+  assert.strictEqual(achado.rule, 'private-key-header');
+  assert.strictEqual(achado.confidence, 'media');
+});
+
+test('chave privada com numeracao de linha continua sendo alta', () => {
+  const texto = `     1\t-----BEGIN PRIVATE KEY-----\n     2\t${FAKE.pemBody}`;
+
+  assert.deepStrictEqual(regras(texto), ['private-key']);
+});
+
+test('JWT anon ou vencido perde a alta confianca', () => {
+  const jwt = (payload) => [b64({ alg: 'HS256' }), b64(payload), repetir('Q', 20)].join('.');
+
+  assert.strictEqual(matchRules(jwt({ role: 'anon', iss: 'supabase' }))[0].confidence, 'baixa');
+  assert.strictEqual(matchRules(jwt({ sub: '1234567890', exp: 1000 }))[0].confidence, 'media');
+  assert.strictEqual(matchRules(jwt({ role: 'service_role', iss: 'supabase' }))[0].confidence, 'alta');
+});
+
+test('o mesmo valor nao conta duas vezes', () => {
+  assert.deepStrictEqual(regras(`API_KEY=${FAKE.anthropic}`), ['anthropic-key']);
+});
+
+test('acha credencial depois de 20 mil caracteres na mesma linha', async () => {
+  const file = escrever([JSON.stringify({ message: { content: `${'palavra '.repeat(4000)}${FAKE.aws}` } })]);
+
+  assert.deepStrictEqual((await scanFile(file)).map((f) => f.rule), ['aws-access-key']);
+});
+
+test('scrub mascara credenciais e preserva o resto', () => {
+  const pem = `-----BEGIN PRIVATE KEY-----\n${FAKE.pemBody}\n-----END PRIVATE KEY-----`;
+  const texto = scrub(`chave ${FAKE.aws}, DB_PASSWORD=${SENHA_FALSA}\n${pem}\nfim do texto`);
+
+  for (const segredo of [FAKE.aws, SENHA_FALSA, FAKE.pemBody]) assert.ok(!texto.includes(segredo));
+  assert.ok(texto.includes('DB_PASSWORD=[REDACTED]'));
+  assert.ok(texto.endsWith('fim do texto'));
 });

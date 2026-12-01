@@ -1,8 +1,8 @@
 const fs = require('fs');
-const readline = require('readline');
 
-const MAX_CHARS = 4000;
-const MAX_LINES_READ = 5000;
+const MAX_CHARS = 8000;
+const FIRST_WINDOW = 256 * 1024;
+const MAX_WINDOW = 16 * 1024 * 1024;
 
 function extractText(content) {
   if (typeof content === 'string') return content;
@@ -20,70 +20,105 @@ function isNoise(text) {
     trimmed.startsWith('<') ||
     trimmed.startsWith('Caveat:') ||
     trimmed.startsWith('This session is being continued') ||
-    trimmed.startsWith('Base directory for this skill:')
+    trimmed.startsWith('Base directory for this skill:') ||
+    trimmed.startsWith('# AGENTS.md')
   );
 }
 
-// Le so o COMECO do arquivo, parando assim que junta caracteres suficientes -
-// nao o arquivo inteiro. Uma sessao de 100MB nao pode custar 100MB de leitura
-// so pra mostrar as primeiras mensagens; MAX_LINES_READ e uma segunda trava
-// para o caso raro de muitas linhas de ruido antes da primeira mensagem real.
-async function loadClaudePreview(filePath) {
-  const linhas = [];
+// Claude: uma entrada por mensagem, com o papel em message.role.
+function fromClaude(entry) {
+  const role = entry.message && entry.message.role;
+  // Sidechain e meta sao conversa de subagente e injecao do proprio Claude Code.
+  if (entry.type !== role || entry.isSidechain || entry.isMeta) return null;
+  return { role, texto: extractText(entry.message.content) };
+}
+
+// Codex: response_item do tipo message, com blocos input_text e output_text.
+function fromCodex(entry) {
+  const payload = entry.type === 'response_item' ? entry.payload : null;
+  if (!payload || payload.type !== 'message' || !Array.isArray(payload.content)) return null;
+  const texto = payload.content
+    .filter((b) => b && (b.type === 'input_text' || b.type === 'output_text') && typeof b.text === 'string')
+    .map((b) => b.text)
+    .join('\n');
+  return { role: payload.role, texto };
+}
+
+function toMessage(line) {
+  if (!line.includes('"role":"user"') && !line.includes('"role":"assistant"')) return null;
+
+  let entry;
+  try {
+    entry = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!entry) return null;
+
+  const found = fromClaude(entry) || fromCodex(entry);
+  if (!found || (found.role !== 'user' && found.role !== 'assistant')) return null;
+
+  const { role, texto } = found;
+  if (!texto || (role === 'user' && isNoise(texto))) return null;
+
+  // Quebras e indentacao ficam: o Markdown da tela depende delas.
+  const limpo = texto
+    .replace(/\r/g, '')
+    .replace(/^\s*\n|\s+$/g, '')
+    .replace(/\n(?:[^\S\n]*\n)+/g, '\n\n');
+
+  return limpo ? { role: role === 'user' ? 'user' : 'agent', text: limpo } : null;
+}
+
+// Do fim para o comeco, ate juntar caracteres suficientes.
+function lastMessages(linhas, maxChars) {
+  const messages = [];
   let total = 0;
-  let lidas = 0;
-  let stream;
-  let rl;
+
+  for (let i = linhas.length - 1; i >= 0 && total < maxChars; i--) {
+    const message = toMessage(linhas[i]);
+    if (!message) continue;
+    messages.push(message);
+    total += message.text.length;
+  }
+
+  return { messages: messages.reverse(), full: total >= maxChars };
+}
+
+// Quem retoma uma sessao quer saber onde parou, entao a leitura e do FIM do
+// arquivo. A janela cresce so quando o rabo e quase todo saida de ferramenta,
+// para uma sessao de 100MB nao custar 100MB de leitura.
+async function loadMessages(filePath, maxChars = MAX_CHARS) {
+  let handle;
 
   try {
-    stream = fs.createReadStream(filePath, { encoding: 'utf8' });
-    rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+    handle = await fs.promises.open(filePath, 'r');
+    const { size } = await handle.stat();
 
-    for await (const line of rl) {
-      if (++lidas > MAX_LINES_READ || total >= MAX_CHARS) break;
-      if (!line.includes('"role":"user"') && !line.includes('"role":"assistant"')) continue;
+    for (let janela = FIRST_WINDOW; ; janela *= 4) {
+      const length = Math.min(janela, size);
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, size - length);
+      const linhas = buffer.toString('utf8', 0, bytesRead).split('\n');
+      // A primeira linha de uma janela parcial quase sempre vem cortada.
+      if (length < size) linhas.shift();
 
-      let entry;
-      try {
-        entry = JSON.parse(line);
-      } catch {
-        continue;
-      }
-
-      const role = entry.message && entry.message.role;
-      if (entry.type !== role) continue;
-      if (role !== 'user' && role !== 'assistant') continue;
-
-      const texto = extractText(entry.message.content);
-      if (!texto || (role === 'user' && isNoise(texto))) continue;
-
-      const prefixo = role === 'user' ? '> ' : '  ';
-      const limpo = texto.replace(/\s+/g, ' ').trim();
-      if (!limpo) continue;
-
-      const linha = `${prefixo}${limpo}`;
-      linhas.push(linha);
-      total += linha.length;
+      const { messages, full } = lastMessages(linhas, maxChars);
+      if (full || length === size || janela >= MAX_WINDOW) return messages;
     }
   } catch {
     return [];
   } finally {
-    if (rl) rl.close();
-    if (stream) stream.destroy();
+    if (handle) await handle.close();
   }
-
-  return linhas;
 }
 
-// null = agente sem previa disponivel ainda (mostra aviso, nao erro).
-// So Claude: o rollout do Codex tambem e JSONL, mas o formato de mensagem e
-// outro (response_item com payload.content[].input_text, contra o
-// message.content[].text do Claude) - precisa de um extrator proprio.
+const COM_PREVIA = new Set(['claude', 'codex']);
+
+// null = agente sem previa disponivel (mostra aviso, nao erro).
 async function loadPreview(session) {
-  if (session.agent === 'claude' && session.filePath) {
-    return loadClaudePreview(session.filePath);
-  }
+  if (COM_PREVIA.has(session.agent) && session.filePath) return loadMessages(session.filePath);
   return null;
 }
 
-module.exports = { loadPreview, loadClaudePreview, MAX_CHARS, MAX_LINES_READ };
+module.exports = { loadPreview, loadMessages, toMessage, MAX_CHARS, FIRST_WINDOW };
