@@ -47,8 +47,9 @@ function entropyFindings(text, { minEntropy = 4.2 } = {}) {
   const findings = [];
 
   for (const match of text.matchAll(CANDIDATE)) {
-    const value = match[0];
-    if (ruido(value)) continue;
+    // Em "AWS_REGION=us-east-1" o candidato e o valor, nao a linha toda.
+    const value = match[0].replace(/^[A-Za-z_][A-Za-z0-9_]*=/, '');
+    if (value.length < 24 || ruido(value)) continue;
     if (shannon(value) < minEntropy) continue;
 
     const before = text.slice(Math.max(0, match.index - WINDOW), match.index);
