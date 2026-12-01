@@ -179,7 +179,7 @@ export function Nexo({ summary, loaders, sendPrompt = null, pet = true, onResult
       onResult: (result) => {
         if (result.action === 'cancel') voltar();
         else if (result.action === 'quit') quit();
-        else setFinal({ ...result, screen: name, rows: props.rows });
+        else setFinal({ ...result, screen: name });
       },
     });
   }

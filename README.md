@@ -138,18 +138,21 @@ Finds credentials that went through your conversations. Values are always masked
 | Confidence | Examples | Can be redacted |
 | --- | --- | :-: |
 | High | AWS, GitHub, GitLab, Anthropic, OpenAI, Google, Stripe, Supabase and other provider keys and webhooks, JWTs, private keys, connection strings with a password | yes |
-| To review | password-like assignments, `Authorization` headers, URLs with a password, expired tokens, random strings near a sensitive word | no |
+| To review | password-like assignments, `Authorization` headers, URLs with a password, expired tokens | yes, in the screen |
+| Low | random strings near a sensitive word | no |
 
 In the screen, **Tab** marks a finding and **Enter** asks for confirmation; only
-**S** confirms. Detection is pattern based: it can miss secrets and flag false
-ones.
+**Y** (or **S**) confirms. The result shows up right there, and the screen says
+why when a finding can't be redacted. Detection is pattern based: it can miss
+secrets and flag false ones, so check a "to review" finding before redacting it.
 
 > **Rotate any leaked credential.** It was already sent to the provider.
 > Redacting only removes the local copy.
 
 **Redaction rewrites your session files and can't be undone.**
 
-- Only high-confidence findings are touched, replaced by `[REDACTED]`.
+- The secret is replaced by `[REDACTED]` everywhere in that session. `--redact`
+  only touches high-confidence findings.
 - Sessions changed in the last 5 minutes are skipped.
 - For Codex, both the session log and its SQLite index are cleaned; a database
   in use is skipped.
@@ -161,8 +164,8 @@ report otherwise (the home screen always opens it). For automation:
 nexo scan --json || exit 1
 ```
 
-Exit codes: `0` no high-confidence finding, `1` a redaction failed, `2`
-high-confidence findings.
+Exit codes: `0` no high-confidence finding, `1` a redaction failed or left
+something behind, `2` high-confidence findings.
 
 ## Ask
 

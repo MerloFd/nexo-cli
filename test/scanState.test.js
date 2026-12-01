@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { flattenFindings, createState, reduce } = require('../src/ui/scanState');
+const { flattenFindings, createState, reduce, finishRedaction } = require('../src/ui/scanState');
 
 const press = (state, key = {}, input = '') => reduce(state, { input, key });
 
@@ -18,7 +18,7 @@ function resultado(overrides) {
   };
 }
 
-test('flattenFindings marca redactable so alta confianca em agente com redact', () => {
+test('flattenFindings marca redactable alta e media em agente com redact', () => {
   const results = [
     resultado(),
     resultado({
@@ -38,14 +38,22 @@ test('flattenFindings marca redactable so alta confianca em agente com redact', 
     }),
   ];
 
+  results.push(
+    resultado({
+      sessionId: 'id5',
+      findings: [{ rule: 'high-entropy', label: 'E', confidence: 'baixa', masked: 'e', occurrences: 1, firstLine: 1 }],
+    })
+  );
+
   const rows = flattenFindings(results);
-  assert.strictEqual(rows.length, 4);
+  assert.strictEqual(rows.length, 5);
 
   const porId = Object.fromEntries(rows.map((r) => [r.sessionId, r]));
   assert.strictEqual(porId.id1.redactable, true, 'claude + alta = selecionavel');
   assert.strictEqual(porId.id2.redactable, true, 'codex + alta tambem - o redact cobre os dois');
   assert.strictEqual(porId.id4.redactable, false, 'agente sem redact nunca e selecionavel');
-  assert.strictEqual(porId.id3.redactable, false, 'media confianca nunca e selecionavel');
+  assert.strictEqual(porId.id3.redactable, true, 'media pode ser marcada na tela');
+  assert.strictEqual(porId.id5.redactable, false, 'baixa nunca e selecionavel');
 });
 
 test('flattenFindings ordena alta antes de media/baixa', () => {
@@ -95,22 +103,34 @@ test('Enter sem nada marcado pede confirmacao para a linha destacada', () => {
   assert.deepStrictEqual(state.confirm.keys, [rows[0].key]);
 });
 
-test('Enter sobre linha nao redactable, sem nada marcado, nao faz nada', () => {
+test('Enter sobre linha nao redactable explica o motivo', () => {
   const state = press(createState(flattenFindings([resultado({ agent: 'outro' })])), { return: true });
 
   assert.strictEqual(state.confirm, null);
-  assert.strictEqual(state.result, null);
+  assert.strictEqual(state.notice, 'agent');
+  assert.strictEqual(press(state, { downArrow: true }).notice, null);
 });
 
-test('modal: so S confirma e devolve as chaves certas', () => {
+test('sessao mexida agora nao e marcada e o motivo aparece', () => {
+  const state = createState(flattenFindings([resultado({ mtime: Date.now() })]));
+
+  for (const tecla of [{ tab: true }, { return: true }]) {
+    const depois = press(state, tecla);
+    assert.strictEqual(depois.notice, 'recent');
+    assert.strictEqual(depois.marked.size, 0);
+    assert.strictEqual(depois.confirm, null);
+  }
+});
+
+test('modal: Y ou S confirma e pede a redacao das chaves certas', () => {
   const rows = flattenFindings([resultado()]);
   const modal = press(createState(rows), { return: true });
 
-  for (const input of ['s', 'S']) {
-    assert.deepStrictEqual(press(modal, {}, input).result, { action: 'redact', keys: [rows[0].key] });
+  for (const input of ['y', 'Y', 's', 'S']) {
+    assert.deepStrictEqual(press(modal, {}, input).request, { keys: [rows[0].key] });
   }
-  for (const input of ['y', 'x', 'sim', 'ss']) {
-    assert.strictEqual(press(modal, {}, input).result, null, `"${input}" nao confirma`);
+  for (const input of ['x', 'sim', 'yy']) {
+    assert.strictEqual(press(modal, {}, input).request, null, `"${input}" nao confirma`);
   }
   assert.strictEqual(press(modal, { tab: true }).confirm, modal.confirm, 'teclas nao vazam pra lista');
 });
@@ -130,6 +150,37 @@ test('Esc cancela e Ctrl+C encerra, sem redigir', () => {
 
   const modal = press(state, { return: true });
   assert.strictEqual(press(modal, { ctrl: true }, 'c').result.action, 'quit');
+});
+
+const pedido = () => {
+  const rows = flattenFindings([resultado(), resultado({ sessionId: 'id2' })]);
+  return press(press(createState(rows), { return: true }), {}, 'y');
+};
+
+test('depois de redigir, o achado sai da lista e a tela continua aberta', () => {
+  const state = pedido();
+  assert.strictEqual(press(state, { escape: true }), state, 'teclas esperam a redacao terminar');
+
+  const feito = finishRedaction(state, {
+    feitas: [{ result: state.rows[0], outcome: { changed: 1 } }],
+    puladas: [],
+  });
+  assert.deepStrictEqual(feito.rows.map((r) => r.sessionId), ['id2']);
+  assert.strictEqual(feito.result, null);
+
+  const fechado = press(feito, { return: true });
+  assert.strictEqual(fechado.report, null);
+  assert.strictEqual(press(fechado, { escape: true }).result.redaction.feitas.length, 1);
+});
+
+test('o que falhou ou sobrou continua na lista', () => {
+  const state = pedido();
+  const alvo = state.rows[0];
+
+  for (const outcome of [{ changed: 0, error: 'x' }, { changed: 0, remaining: [`${alvo.rule}|${alvo.masked}`] }]) {
+    const feito = finishRedaction(state, { feitas: [{ result: alvo, outcome }], puladas: [] });
+    assert.strictEqual(feito.rows.length, 2);
+  }
 });
 
 test('a navegacao nao estoura os limites da lista', () => {

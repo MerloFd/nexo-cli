@@ -253,4 +253,14 @@ async function scanSessions(sessions, { onProgress, cacheFile = SCAN_CACHE_FILE 
   return results.sort((a, b) => b.mtime - a.mtime);
 }
 
-module.exports = { scanSessions, scanFile, scanMetadata, groupFindings, mask, matchRules, scrub, SCAN_CACHE_FILE };
+module.exports = {
+  scanSessions,
+  scanFile,
+  scanMetadata,
+  groupFindings,
+  mask,
+  matchRules,
+  scrub,
+  unescapeJson,
+  SCAN_CACHE_FILE,
+};

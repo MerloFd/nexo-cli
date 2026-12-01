@@ -155,8 +155,13 @@ const ACHADOS = flattenFindings([
   },
 ]);
 
-test('tela do scan mostra o achado mascarado e confirma antes de redigir', async () => {
-  const app = await open('scan', 'ScanApp', { rows: ACHADOS });
+test('tela do scan mostra o achado mascarado, confirma e mostra o resultado', async () => {
+  const pedidos = [];
+  const redact = (rows, keys) => {
+    pedidos.push(keys);
+    return { feitas: [{ result: rows[0], outcome: { changed: 2 } }], puladas: [] };
+  };
+  const app = await open('scan', 'ScanApp', { rows: ACHADOS, redact });
   try {
     for (const trecho of ['HIGH 1', 'AKI***AA', 'DETAILS', 'line 3', 'enter redact']) {
       assert.ok(app.screen().includes(trecho), trecho);
@@ -167,8 +172,11 @@ test('tela do scan mostra o achado mascarado e confirma antes de redigir', async
     assert.ok(app.screen().includes('Redact 1 credential'));
     assert.deepStrictEqual(app.results, []);
 
-    await app.press('s');
-    assert.deepStrictEqual(app.results, [{ action: 'redact', keys: [ACHADOS[0].key] }]);
+    await app.press('y');
+    assert.deepStrictEqual(pedidos, [[ACHADOS[0].key]]);
+    assert.ok(app.screen().includes('2 occurrence(s) removed'));
+    assert.deepStrictEqual(app.results, [], 'a tela continua aberta');
+    fits(app.screen(), 130, 28);
   } finally {
     app.close();
   }

@@ -131,16 +131,11 @@ async function main() {
   // termo, flag de saida ou pipe, o comportamento direto continua o mesmo.
   const interativo = process.stdin.isTTY && process.stdout.isTTY;
   if (interativo && !command && !query && !flags.json && !flags.list) {
-    const { choice, redaction } = await require('../src/home').openHome(all, {
+    const { choice } = await require('../src/home').openHome(all, {
       sendPrompt: flags.send,
       periodo: flags.week ? 'semana' : 'dia',
     });
     if (choice) finishPick(choice);
-    if (redaction) {
-      const { applyRedaction } = require('../src/scan/interactive');
-      const { reportRedaction } = require('../src/commands/scan');
-      process.exitCode = reportRedaction(applyRedaction(redaction.rows, redaction.keys));
-    }
     return;
   }
 

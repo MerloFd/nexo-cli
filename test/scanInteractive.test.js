@@ -12,10 +12,14 @@ const repetir = (letra, n) => letra.repeat(n);
 const FAKE_AWS = `AK${'IA'}${repetir('Q', 16)}`;
 const FAKE_AWS_2 = `AK${'IA'}${repetir('W', 16)}`;
 
-function arquivo(conteudo) {
+function arquivo(conteudo, { antigo = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexo-scan-interactive-'));
   const file = path.join(dir, 'sessao.jsonl');
   fs.writeFileSync(file, conteudo, 'utf8');
+  if (antigo) {
+    const antes = new Date(Date.now() - 3600000);
+    fs.utimesSync(file, antes, antes);
+  }
   return file;
 }
 
@@ -74,6 +78,22 @@ test('applyRedaction pula sessao possivelmente ativa (mexida ha pouco)', () => {
   assert.strictEqual(feitas.length, 0, 'nao mexeu no arquivo');
   assert.strictEqual(puladas.length, 1);
   assert.ok(fs.readFileSync(file, 'utf8').includes(FAKE_AWS), 'valor original continua no arquivo');
+});
+
+test('applyRedaction recusa sessao que voltou a ser escrita depois do scan', () => {
+  const file = arquivo(JSON.stringify({ content: FAKE_AWS }), { antigo: false });
+  const rows = flattenFindings([
+    {
+      sessionId: 'id1',
+      agent: 'claude',
+      filePath: file,
+      mtime: Date.now() - 3600000,
+      findings: [{ rule: 'aws-access-key', label: 'AWS', confidence: 'alta', masked: mask(FAKE_AWS) }],
+    },
+  ]);
+
+  assert.strictEqual(applyRedaction(rows, [rows[0].key]).puladas.length, 1);
+  assert.ok(fs.readFileSync(file, 'utf8').includes(FAKE_AWS));
 });
 
 test('applyRedaction agrupa duas selecoes do mesmo arquivo numa unica reescrita', () => {

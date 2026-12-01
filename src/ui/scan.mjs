@@ -1,6 +1,6 @@
 // Tela do "nexo scan": achados a esquerda, detalhe a direita. Nunca mostra o
 // valor encontrado, so a versao mascarada.
-import { createElement as h, useRef, useState } from 'react';
+import { createElement as h, useEffect, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import wrapAnsi from 'wrap-ansi';
 import {
@@ -9,9 +9,11 @@ import {
 } from './common.mjs';
 import { SIDE_ROWS, SidePet, sidePetFits } from './pet.mjs';
 import state from './scanState.js';
+import interactive from '../scan/interactive.js';
+import command from '../commands/scan.js';
 import i18n from '../i18n.js';
 
-const { createState, reduce } = state;
+const { createState, reduce, finishRedaction, blockedReason } = state;
 const { t } = i18n;
 
 const WIDE = 100;
@@ -97,9 +99,14 @@ function Detail({ row, width, ...box }) {
     ...texto(valor),
   ];
 
-  const nota = row.redactable
-    ? ['ui.scan.redactable', 'scan.redact.note1', 'scan.redact.note2']
-    : [row.confidence === 'media' ? 'ui.scan.review' : 'ui.scan.reviewOnly'];
+  const motivo = blockedReason(row);
+  const nota = motivo
+    ? [`ui.scan.blocked.${motivo}`]
+    : [
+        row.confidence === 'alta' ? 'ui.scan.redactable' : 'ui.scan.review',
+        'scan.redact.note1',
+        'scan.redact.note2',
+      ];
 
   return h(
     Panel,
@@ -111,12 +118,31 @@ function Detail({ row, width, ...box }) {
     campo(t('ui.scan.where'), where(row)),
     row.filePath ? campo(t('ui.scan.file'), row.filePath) : null,
     h(Box, { marginTop: 1, flexDirection: 'column', flexShrink: 0 },
-      nota.flatMap((chave) => texto(t(chave), { color: row.redactable ? 'yellow' : MUTED }))
+      nota.flatMap((chave) => texto(t(chave), { color: motivo ? MUTED : 'yellow' }))
     )
   );
 }
 
-export function ScanApp({ rows: achados, back = false, onResult }) {
+// O que aconteceu com cada sessao, nas mesmas frases do --redact.
+function reportRows({ feitas, puladas }, largura) {
+  const nome = (r) => clean(r.title || r.sessionId.slice(0, 8)).slice(0, 40);
+  const linhas = [
+    ...feitas.map(({ result, outcome }) => `${nome(result)}: ${command.linhaDoResultado(outcome)}`),
+    ...puladas.map((r) => `${nome(r)}: ${t('ui.scan.blocked.recent')}`),
+  ];
+
+  return [
+    ...linhas.slice(0, MASKED_IN_DIALOG),
+    ...(linhas.length > MASKED_IN_DIALOG ? [t('usage.more', { n: linhas.length - MASKED_IN_DIALOG }).trim()] : []),
+    '',
+    t('scan.redact.note1'),
+    t('scan.redact.note2'),
+    '',
+    t('ui.scan.close'),
+  ].flatMap((texto) => (texto ? wrapAnsi(texto, largura, { hard: true }).split('\n') : ['']));
+}
+
+export function ScanApp({ rows: achados, back = false, redact = interactive.applyRedaction, onResult }) {
   const { columns, rows } = useSize();
   const [ui, setUi] = useState(() => createState(achados));
   const medidas = useRef({});
@@ -132,8 +158,32 @@ export function ScanApp({ rows: achados, back = false, onResult }) {
   useInput((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
   useResult(ui.result, onResult);
 
+  useEffect(() => {
+    if (!ui.request) return undefined;
+    // A espera curta deixa o "apagando" aparecer antes da reescrita.
+    const timer = setTimeout(() => {
+      let report;
+      try {
+        report = redact(ui.rows, ui.request.keys);
+      } catch (err) {
+        const alvo = ui.rows.find((r) => ui.request.keys.includes(r.key));
+        report = { feitas: [{ result: alvo, outcome: { changed: 0, error: err.message } }], puladas: [] };
+      }
+      setUi((atual) => finishRedaction(atual, report));
+    }, 30);
+    return () => clearTimeout(timer);
+  }, [ui.request]);
+
   let conteudo;
-  if (ui.confirm) {
+  if (ui.request) {
+    conteudo = h(Dialog, { title: t('ui.scan.redacting'), rows: [], height: corpo });
+  } else if (ui.report) {
+    conteudo = h(Dialog, {
+      title: t('ui.scan.reportTitle'),
+      rows: reportRows(ui.report, Math.max(20, columns - 12)),
+      height: corpo,
+    });
+  } else if (ui.confirm) {
     const alvos = ui.rows.filter((r) => ui.confirm.keys.includes(r.key));
     const resto = alvos.length - MASKED_IN_DIALOG;
     conteudo = h(Dialog, {
@@ -142,6 +192,7 @@ export function ScanApp({ rows: achados, back = false, onResult }) {
         ...alvos.slice(0, MASKED_IN_DIALOG).map((r) => `${r.masked}  ${r.label}`),
         ...(resto > 0 ? [t('usage.more', { n: resto }).trim()] : []),
         '',
+        ...(alvos.some((r) => r.confidence !== 'alta') ? [t('ui.scan.confirmReview')] : []),
         t('ui.confirm.options'),
       ],
       height: corpo,
@@ -170,7 +221,9 @@ export function ScanApp({ rows: achados, back = false, onResult }) {
       Box,
       { paddingX: 1, flexShrink: 0 },
       ui.marked.size ? h(Text, { color: 'green' }, `${t('ui.marked', { n: ui.marked.size })}   `) : null,
-      line({ color: MUTED }, t('scan.interactive.footer', { esc: t(back ? 'ui.exit.back' : 'ui.exit.quit') }))
+      ui.notice
+        ? line({ color: 'yellow' }, t(`ui.scan.blocked.${ui.notice}`))
+        : line({ color: MUTED }, t('scan.interactive.footer', { esc: t(back ? 'ui.exit.back' : 'ui.exit.quit') }))
     )
   );
 }

@@ -1,27 +1,26 @@
 const fs = require('fs');
-const { matchRules, mask } = require('./index');
-
-// So os padroes de alta confianca entram no redact - sao os que so existem em
-// credencial de verdade (chave AWS, token do GitHub, etc). Os de media/baixa
-// confianca (atribuicao generica, entropia) tem chance real de ser codigo
-// citado ou ruido, e reescrever o log por engano e uma acao sem volta.
-const BLOCO_PEM_RE = /-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g;
+const { matchRules, mask, unescapeJson } = require('./index');
 
 // A regra de chave privada so marca a linha "-----BEGIN...-----" como sinal
 // de que ha uma chave ali - o corpo em base64 que vem depois (o segredo de
 // verdade) fica fora do casamento. Redigir so o cabecalho deixaria a chave
 // inteira exposta logo abaixo; por isso, so para chave privada, o alvo do
-// redact e o bloco PEM inteiro, nao o valor que o scan reporta.
-// "only", quando presente, restringe o redact aos achados que o usuario de
-// fato selecionou na tela interativa (chave "regra|mascara", o mesmo par que
-// agrupa achados em scan/index.js) - sem isso, mantem o comportamento de
-// sempre: todo achado de alta confianca no arquivo.
+// redact e o bloco inteiro (ate o END, ou ate o fim do texto se ele faltar).
+const BLOCO_PEM_RE = /-----BEGIN [^-\n]*PRIVATE KEY[^-\n]*-----[\s\S]*?(?:-----END [^-\n]*-----|$)/g;
+
+const chaveDe = (hit) => `${hit.rule}|${mask(hit.value)}`;
+
+// Sem selecao entra so a alta confianca (o --redact automatico): os formatos
+// que so existem em credencial de verdade. "only" traz o que o usuario marcou e
+// confirmou na tela (chave "regra|mascara", o mesmo par que agrupa achados em
+// scan/index.js), inclusive os de media confianca.
+const escolhidos = (texto, only) =>
+  matchRules(texto).filter((hit) => (only ? only.has(chaveDe(hit)) : hit.confidence === 'alta'));
+
 function findSecretsInValue(value, only) {
   const secrets = [];
 
-  for (const hit of matchRules(value).filter((f) => f.confidence === 'alta')) {
-    if (only && !only.has(`${hit.rule}|${mask(hit.value)}`)) continue;
-
+  for (const hit of escolhidos(value, only)) {
     if (hit.rule === 'private-key') {
       for (const bloco of value.matchAll(BLOCO_PEM_RE)) secrets.push(bloco[0]);
     } else {
@@ -66,50 +65,76 @@ function isPossiblyActive(mtimeMs, now = Date.now()) {
   return now - mtimeMs < IDLE_MS;
 }
 
-// Le a sessao inteira, decide linha por linha (cada linha e um JSON
-// independente) se ha segredo de alta confianca em algum campo de texto, e
-// reescreve so as linhas que mudaram. Linha que nao e JSON valido fica como
-// esta - nao e o que o redact resolve, e forcar o parse quebraria o arquivo.
+function parse(linha) {
+  if (!linha.trim()) return null;
+  try {
+    return JSON.parse(linha);
+  } catch {
+    return null;
+  }
+}
+
+// O scan le a linha inteira, e algumas regras dependem do nome do campo
+// ({"aws_secret_access_key": "..."}). Olhar so cada string separada deixava
+// passar o que o scan mostrava, entao os dois jeitos de ler sao somados.
+function coletar(linha, entry, only, secrets) {
+  for (const hit of escolhidos(unescapeJson(linha), only)) {
+    if (hit.rule !== 'private-key') secrets.add(hit.value);
+  }
+  (function andar(node) {
+    if (typeof node === 'string') findSecretsInValue(node, only).forEach((s) => secrets.add(s));
+    else if (node && typeof node === 'object') Object.values(node).forEach(andar);
+  })(entry);
+}
+
+// Le a sessao inteira, junta os valores escolhidos e so depois troca: o mesmo
+// segredo costuma reaparecer em linhas sem o contexto que o denunciou. Cada
+// linha e um JSON independente, e so as que mudaram sao reescritas. Linha que
+// nao e JSON valido fica como esta - forcar o parse quebraria o arquivo.
+//
+// "remaining" lista os achados que continuam no arquivo, para ninguem ler
+// "0 removidos" como se estivesse limpo.
 function redactFile(filePath, { only = null } = {}) {
   let raw;
+  let stat;
   try {
+    stat = fs.statSync(filePath);
     raw = fs.readFileSync(filePath, 'utf8');
   } catch (err) {
     return { changed: 0, error: err.message };
   }
 
   const linhas = raw.split('\n');
-  let mudancas = 0;
-
-  const saida = linhas.map((linha) => {
-    if (!linha.trim()) return linha;
-
-    let entry;
-    try {
-      entry = JSON.parse(linha);
-    } catch {
-      return linha;
-    }
-
-    const secrets = [];
-    (function coletar(node) {
-      if (typeof node === 'string') secrets.push(...findSecretsInValue(node, only));
-      else if (Array.isArray(node)) node.forEach(coletar);
-      else if (node && typeof node === 'object') Object.values(node).forEach(coletar);
-    })(entry);
-
-    if (secrets.length === 0) return linha;
-
-    const countRef = { count: 0 };
-    const limpo = redactObject(entry, secrets, countRef);
-    mudancas += countRef.count;
-    return JSON.stringify(limpo);
+  const entradas = linhas.map(parse);
+  const secrets = new Set();
+  linhas.forEach((linha, i) => {
+    if (entradas[i] !== null) coletar(linha, entradas[i], only, secrets);
   });
 
-  if (mudancas === 0) return { changed: 0 };
+  // O maior primeiro, para um valor contido em outro nao deixar sobra.
+  const alvos = [...secrets].sort((a, b) => b.length - a.length);
+  const countRef = { count: 0 };
+  const saida = linhas.map((linha, i) => {
+    if (entradas[i] === null) return linha;
+    const antes = countRef.count;
+    const limpo = redactObject(entradas[i], alvos, countRef);
+    return countRef.count === antes ? linha : JSON.stringify(limpo);
+  });
 
-  fs.writeFileSync(filePath, saida.join('\n'), 'utf8');
-  return { changed: mudancas };
+  const sobras = new Set(saida.flatMap((linha) => escolhidos(unescapeJson(linha), only).map(chaveDe)));
+  const resultado = { changed: countRef.count };
+  if (sobras.size) resultado.remaining = [...sobras];
+  if (countRef.count === 0) return resultado;
+
+  try {
+    fs.writeFileSync(filePath, saida.join('\n'), 'utf8');
+    // Mantem a data da sessao: com a data de agora ela passaria por "em uso" e
+    // um segundo redact seria recusado. O segundo a mais invalida o cache.
+    fs.utimesSync(filePath, stat.atime, new Date(stat.mtimeMs + 1000));
+  } catch (err) {
+    return { changed: 0, error: err.message };
+  }
+  return resultado;
 }
 
 module.exports = {

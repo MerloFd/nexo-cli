@@ -121,6 +121,47 @@ test('achado de media ou baixa confianca nao e mexido', () => {
   assert.ok(ler(file).includes('Zx9Kq2Lm8Pw4Rt6Vb3Nh7'), 'valor continua la, sem falso positivo destrutivo');
 });
 
+test('com "only", o achado de media confianca marcado sai de todas as linhas', () => {
+  const senha = 'Zx9Kq2Lm8Pw4Rt6Vb3Nh7';
+  const file = arquivo([
+    JSON.stringify({ content: `DB_PASSWORD=${senha}` }),
+    JSON.stringify({ content: `entrei com ${senha} no banco` }),
+  ]);
+
+  const resultado = redactFile(file, { only: new Set([`assignment|${mask(senha)}`]) });
+
+  assert.deepStrictEqual(resultado, { changed: 2 });
+  assert.ok(!ler(file).includes(senha));
+});
+
+test('apaga o segredo que so e reconhecido pelo nome do campo', () => {
+  const segredo = 'Ab1/'.repeat(10);
+  const file = arquivo([JSON.stringify({ env: { aws_secret_access_key: segredo } })]);
+
+  assert.deepStrictEqual(redactFile(file), { changed: 1 });
+  assert.ok(!ler(file).includes(segredo));
+});
+
+test('avisa o que nao conseguiu remover', () => {
+  const file = arquivo([`linha quebrada ${FAKE_AWS}`]);
+
+  const resultado = redactFile(file);
+
+  assert.deepStrictEqual(resultado, { changed: 0, remaining: [`aws-access-key|${mask(FAKE_AWS)}`] });
+});
+
+test('mantem a data da sessao, para permitir um segundo redact', () => {
+  const file = arquivo([JSON.stringify({ content: FAKE_AWS })]);
+  const antiga = new Date(Date.now() - 3600000);
+  fs.utimesSync(file, antiga, antiga);
+
+  redactFile(file);
+
+  const { mtimeMs } = fs.statSync(file);
+  assert.strictEqual(isPossiblyActive(mtimeMs), false);
+  assert.ok(mtimeMs > antiga.getTime(), 'muda o bastante para invalidar o cache');
+});
+
 test('linha sem segredo nao muda nada', () => {
   const original = JSON.stringify({ content: 'mensagem qualquer sem nada sensivel' });
   const file = arquivo([original]);
