@@ -8,7 +8,7 @@ import {
   Dialog, Header, Panel, age, clean, line, runScreen, useResult, useSize, windowed,
 } from './common.mjs';
 import { formatMarkdown } from './markdown.mjs';
-import { SITTING_ROWS, SittingPet, petEnabled } from './pet.mjs';
+import { SIDE_ROWS, SidePet, sidePetFits } from './pet.mjs';
 import state from './state.js';
 import projects from '../projects.js';
 import preview from '../preview.js';
@@ -23,8 +23,6 @@ const { t } = i18n;
 const WIDE = 110;
 const MEDIUM = 70;
 const SIDEBAR = 28;
-// A lista de projetos fica com pelo menos isto quando a formiga aparece.
-const PROJECT_ROWS = 8;
 
 // Claude reporta o contexto ocupado; Codex, o consumo acumulado. O sufixo
 // impede que os dois numeros parecam comparaveis.
@@ -275,7 +273,7 @@ export function App({ items, options, back = false, onResult }) {
   );
   const alturaCorpo = Math.max(1, miolo - head.length);
   // A formiga come no canto inferior esquerdo, se sobrar altura para a lista.
-  const comPet = petEnabled() && !narrow && miolo - SITTING_ROWS >= PROJECT_ROWS;
+  const comPet = !narrow && sidePetFits(miolo);
   medidas.current = {
     page: ui.focus === 'sessions' ? Math.max(1, Math.floor(miolo / 2)) : ui.focus === 'preview' ? alturaCorpo : miolo,
     previewMax: Math.max(0, body.length - alturaCorpo),
@@ -314,10 +312,10 @@ export function App({ items, options, back = false, onResult }) {
               dados,
               query: ui.query,
               focused: ui.focus === 'projects',
-              height: comPet ? miolo - SITTING_ROWS : miolo,
+              height: comPet ? miolo - SIDE_ROWS : miolo,
               flexGrow: 1,
             }),
-            comPet ? h(SittingPet) : null
+            comPet ? h(SidePet, { scene: 'eating' }) : null
           )
         : null,
       mostraSessoes

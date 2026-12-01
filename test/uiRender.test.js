@@ -90,13 +90,35 @@ for (const [columns, rows] of [[130, 28], [90, 20], [60, 18]]) {
   });
 }
 
+const temFormiga = (linhas, largura) => linhas.some((l) => /[▀▄█]/.test(l.slice(0, largura)));
+
+for (const [modulo, nome, props] of [
+  ['scan', 'ScanApp', () => ({ rows: ACHADOS })],
+  ['usage', 'UsageApp', () => ({ samples: samples(), periodo: 'dia' })],
+]) {
+  test(`a formiga aparece no canto inferior esquerdo do ${modulo}, com margem`, async () => {
+    const app = await open(modulo, nome, props(), { columns: 130, rows: 32 });
+    try {
+      const linhas = app.screen().split('\n');
+      const fim = linhas.findIndex((l) => l.startsWith('╰') && l.indexOf('╯') > 30);
+      const abaixo = linhas.slice(linhas.findLastIndex((l, i) => i <= fim && l.startsWith('╰')) + 1);
+
+      assert.ok(temFormiga(abaixo, 30));
+      assert.ok(abaixo.every((l) => l.slice(0, 3).trim() === '' || !/[▀▄█]/.test(l.slice(0, 3))), 'sem margem');
+      fits(app.screen(), 130, 32);
+    } finally {
+      app.close();
+    }
+  });
+}
+
 test('a formiga senta abaixo dos projetos so quando cabe', async () => {
   for (const [rows, esperado] of [[30, true], [20, false]]) {
     const app = await open('app', 'App', { items: sessions(), options: {} }, { columns: 130, rows });
     try {
       const linhas = app.screen().split('\n');
       const fim = linhas.findIndex((l) => l.startsWith('╰') && l.indexOf('╯') === 27);
-      const desenho = linhas.slice(fim + 1).some((l) => /[▀▄█]/.test(l.slice(0, 28)));
+      const desenho = temFormiga(linhas.slice(fim + 1), 28);
       assert.strictEqual(desenho, esperado, `${rows} linhas`);
       fits(app.screen(), 130, rows);
     } finally {

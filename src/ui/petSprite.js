@@ -9,6 +9,10 @@ const PALETTE = {
   l: '#5AA996', // folha clara
   z: '#7AA2F7',
   x: '#F7768E',
+  m: '#A9B1D6', // aro da lupa
+  n: '#2F3A5F', // vidro
+  w: '#FFFFFF',
+  q: '#7AA2F7', // interrogacao
 };
 
 const SPRITE_WIDTH = 18;
@@ -62,72 +66,126 @@ const FRAMES = {
   alert: MARKS.alert.map((marca) => sprite(0, marca)),
 };
 
-// Sentada e de frente, com o abdomen atras e a folha entre as patas. As
-// mordidas descem do topo da folha, logo abaixo da boca.
-const SITTING = [
-  '...d............d...',
-  '....d..........d....',
-  '.....d........d.....',
-  '......bbbbbbbb......',
-  '.....bhhbbbbbbb.....',
-  '.....bhbebbebbb.....',
-  '.....bbbebbebbb.....',
-  '......bbbddbbb......',
-  '....bb..bbbb..bb....',
-  '..bbbbd......dbbbb..',
-  '.bhhbbd......dbbbbb.',
-  '.bhbbbbd....dbbbbbb.',
-  '..bbbbbbbbbbbbbbbb..',
-  '.ddd.dd......dd.ddd.',
-];
-
-const LEAF = [
-  '..llllll..',
-  '.lllllgll.',
-  'llllgglll.',
-  '.llggllll.',
-  '..ggllll..',
-  '.g..ll....',
-];
-
-// Pixels da folha que somem a cada mordida.
-const BITES = [
-  [],
-  [[3, 0], [4, 0], [5, 0], [4, 1]],
-  [[2, 0], [3, 0], [4, 0], [5, 0], [6, 0], [3, 1], [4, 1], [5, 1], [4, 2]],
-];
-
-function sitting({ bite = 0, chew = false, blink = false }) {
-  const grid = SITTING.map((linha) => [...linha]);
-  // Piscando, so a linha de baixo do olho continua, mais escura.
-  if (blink) {
-    grid[5] = grid[5].map((p) => (p === 'e' ? 'b' : p));
-    grid[6] = grid[6].map((p) => (p === 'e' ? 'd' : p));
-  }
-  // Mastigando, a boca fecha.
-  if (chew) grid[7] = [...'......bbbbbbbb......'];
-
-  LEAF.forEach((linha, y) => {
-    [...linha].forEach((pixel, x) => {
-      const mordido = BITES[bite].some(([bx, by]) => bx === x && by === y);
-      if (pixel !== '.' && !mordido) grid[y + 8][x + 5] = pixel;
+// As cenas menores, uma por tela. A formiga esta sentada, de frente.
+function paint(base, parts) {
+  const grid = base.map((linha) => [...linha]);
+  for (const [x, y, linhas] of parts) {
+    linhas.forEach((linha, dy) => {
+      [...linha].forEach((pixel, dx) => {
+        if (pixel !== '.') grid[y + dy][x + dx] = pixel;
+      });
     });
-  });
-  // As patas da frente seguram a folha pelas bordas.
-  for (const x of [5, 6, 13, 14]) grid[11][x] = 'd';
-
+  }
   return grid.map((linha) => linha.join(''));
 }
 
-const EATING = [
-  sitting({}),
-  sitting({ chew: true }),
-  sitting({ bite: 1 }),
-  sitting({ bite: 1, chew: true }),
-  sitting({ bite: 2 }),
-  sitting({ bite: 2, chew: true }),
-  sitting({ bite: 2, blink: true }),
+// Comendo: a folha fica entre as patas e as mordidas descem do topo.
+const SITTING = [
+  '..d........d..',
+  '...d......d...',
+  '....bbbbbb....',
+  '...bhebbebb...',
+  '...bbebbebb...',
+  '....bbddbb....',
+  '.bb..bbbb..bb.',
+  'bhbbd....dbbbb',
+  'bbbbbbbbbbbbbb',
+  '.dd.dd..dd.dd.',
 ];
+
+const LEAVES = [
+  ['.llll.', 'llllgl', 'llggll', '.gll..'],
+  ['.l..l.', 'll..gl', 'llggll', '.gll..'],
+  ['......', 'l....l', 'llggll', '.gll..'],
+];
+
+function eating({ bite = 0, chew = false, blink = false }) {
+  const parts = [[4, 5, LEAVES[bite]]];
+  // Mastigando a boca fecha; piscando sobra a linha de baixo do olho.
+  if (chew && bite) parts.push([6, 5, ['bb']]);
+  if (blink) parts.push([5, 3, ['b..b', 'd..d']]);
+  return paint(SITTING, parts);
+}
+
+// Procurando: a lupa cobre um olho, que aparece ampliado dentro dela.
+const SEARCHING = [
+  '..d........d......',
+  '...d......d.......',
+  '....bbbbbb........',
+  '...bhebbbbb.......',
+  '...bbebbbbb.......',
+  '....bbddbb........',
+  '.bb..bbbb..bb.....',
+  'bhbbbbbbbbbbbb....',
+  'bbbbbbbbbbbbbb....',
+  '.dd.dd..dd.dd.....',
+];
+
+const LENS = [
+  '.mmmm.',
+  'mnnnnm',
+  'mnnnnm',
+  'mnnnnm',
+  '.mmmm.',
+];
+
+function searching({ shift = 0, eye = 0 }) {
+  const x = 7 + shift;
+  return paint(SEARCHING, [
+    [x, 1, LENS],
+    [x + 1 + eye, 2, ['we', 'ee']],
+    // O cabo desce ate a pata.
+    [x + 4, 5, ['m..', '.m.', '..m']],
+  ]);
+}
+
+// Em duvida: olha para cima, para a lista, com uma interrogacao.
+const WONDERING = [
+  '..d......d........',
+  '...d....d.........',
+  '....bbbbbb........',
+  '...bhbbbbbb.......',
+  '...bbbbbbbb.......',
+  '....bbddbb........',
+  '.bb..bbbb..bb.....',
+  'bhbbbbbbbbbbbb....',
+  'bbbbbbbbbbbbbb....',
+  '.dd.dd..dd.dd.....',
+];
+
+const QUESTION = ['.qq.', 'q..q', '...q', '..q.', '....', '..q.'];
+
+function wondering({ lift = 0, look = 0 }) {
+  return paint(WONDERING, [
+    [5 + look, 2, ['e..e', 'e..e']],
+    [13, lift, QUESTION],
+  ]);
+}
+
+const SCENES = {
+  eating: [
+    eating({}),
+    eating({ chew: true }),
+    eating({ bite: 1 }),
+    eating({ bite: 1, chew: true }),
+    eating({ bite: 2 }),
+    eating({ bite: 2, chew: true }),
+    eating({ bite: 2, blink: true }),
+  ],
+  searching: [
+    searching({}),
+    searching({ eye: 1 }),
+    searching({ eye: 2 }),
+    searching({ shift: 1, eye: 1 }),
+    searching({ shift: 1 }),
+  ],
+  wondering: [
+    wondering({}),
+    wondering({ lift: 1 }),
+    wondering({ look: 1 }),
+    wondering({ lift: 1, look: 1 }),
+  ],
+};
 
 // Andando, ela cruza a trilha, sai pela direita e volta pela esquerda. Parada,
 // fica no meio.
@@ -179,4 +237,4 @@ function trail(x, width) {
   return { walked: dots.slice(0, corte), ahead: dots.slice(corte) };
 }
 
-module.exports = { FRAMES, EATING, PALETTE, SPRITE_WIDTH, HEIGHT, positionAt, place, toCells, trail };
+module.exports = { FRAMES, SCENES, PALETTE, SPRITE_WIDTH, HEIGHT, positionAt, place, toCells, trail };

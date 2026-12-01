@@ -135,8 +135,9 @@ day without activity, and panics when `scan` (opened from the menu) finds a
 high-confidence credential. It hides on short terminals (it needs about 22 rows)
 and with `NO_COLOR`; `NEXO_NO_PET=1` turns it off.
 
-In the session list it sits at the bottom left, facing you and eating its leaf,
-when the terminal is tall enough (about 24 rows) and at least 70 columns wide.
+Inside the screens a smaller one sits at the bottom left, when there is height to
+spare: it eats its leaf in the session list, searches with a magnifying glass in
+`scan`, and puzzles over the numbers in `usage`.
 
 ## nexo ask
 
@@ -174,7 +175,7 @@ claude mcp add --scope user nexo -- cmd /c nexo mcp
 ╭─ PROJECTS ─────────╮╭─ SESSIONS · nexo-cli ──────────╮╭─ PREVIEW ───────────╮
 │   All projects  11 ││ » Session switcher tool        ││ you                 │
 │ » nexo-cli   ●●  3 ││   claude · 1h · 42 turns       ││ where did we stop?  │
-│   mizza      ●   2 ││   Fix recurrences              ││                     │
+│   web        ●   2 ││   Fix recurrences              ││                     │
 ╰────────────────────╯╰────────────────────────────────╯╰─────────────────────╯
 ```
 
@@ -450,7 +451,7 @@ same way the session list does.
 npm test
 ```
 
-316 tests on `node:test`, with no test framework. Keyboard handling lives in
+320 tests on `node:test`, with no test framework. Keyboard handling lives in
 pure functions (`src/ui/state.js` and `src/ui/*State.js`)
 that take state and return state; the Ink screens (`src/ui/*.mjs`) are rendered
 into a fake terminal, so nothing needs a real one. The redact tests spawn a real

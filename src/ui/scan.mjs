@@ -7,6 +7,7 @@ import {
   ACCENT, AGENT_COLOR, MARKER, MUTED, SELECTED_BG,
   Dialog, Header, Panel, age, clean, line, runScreen, useResult, useSize, windowed,
 } from './common.mjs';
+import { SIDE_ROWS, SidePet, sidePetFits } from './pet.mjs';
 import state from './scanState.js';
 import i18n from '../i18n.js';
 
@@ -123,7 +124,10 @@ export function ScanApp({ rows: achados, back = false, onResult }) {
   const altura = Math.max(10, rows - 1);
   const corpo = altura - 2;
   const miolo = corpo - 3;
-  medidas.current = { page: Math.max(1, Math.floor(miolo / 2)) };
+  // A formiga procura com a lupa no canto inferior esquerdo, se couber.
+  const comPet = sidePetFits(miolo);
+  const alturaLista = comPet ? miolo - SIDE_ROWS : miolo;
+  medidas.current = { page: Math.max(1, Math.floor(alturaLista / 2)) };
 
   useInput((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
   useResult(ui.result, onResult);
@@ -147,7 +151,12 @@ export function ScanApp({ rows: achados, back = false, onResult }) {
     conteudo = h(
       Box,
       { height: corpo },
-      h(Findings, { ui, height: miolo, flexGrow: 1, flexBasis: 0 }),
+      h(
+        Box,
+        { flexDirection: 'column', flexGrow: 1, flexBasis: 0 },
+        h(Findings, { ui, height: alturaLista, flexGrow: 1 }),
+        comPet ? h(SidePet, { scene: 'searching' }) : null
+      ),
       wide ? h(Detail, { row: ui.rows[ui.index], width: Math.floor(columns * 0.42), flexShrink: 0 }) : null
     );
   }

@@ -6,6 +6,7 @@ import {
   ACCENT, AGENT_COLOR, MARKER, MUTED, SELECTED_BG,
   Header, Panel, clean, line, runScreen, useResult, useSize, windowed,
 } from './common.mjs';
+import { SIDE_ROWS, SidePet, sidePetFits } from './pet.mjs';
 import state from './usageState.js';
 import report from '../usage/report.js';
 import projects from '../projects.js';
@@ -170,6 +171,9 @@ export function UsageApp({ samples, periodo, back = false, onResult }) {
     ];
   }, [dados, largura]);
 
+  // A formiga olha para a lista de periodos, logo abaixo dela.
+  const comPet = !narrow && sidePetFits(miolo);
+  const alturaLista = comPet ? miolo - SIDE_ROWS : miolo;
   medidas.current = { page: miolo, detailMax: Math.max(0, linhas.length - miolo) };
 
   useInput((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
@@ -188,14 +192,12 @@ export function UsageApp({ samples, periodo, back = false, onResult }) {
           Box,
           { height: corpo },
           !narrow || ui.focus === 'periods'
-            ? h(Periods, {
-                ui,
-                dados,
-                focused: ui.focus === 'periods',
-                height: miolo,
-                width: narrow ? columns : SIDEBAR,
-                flexShrink: 0,
-              })
+            ? h(
+                Box,
+                { flexDirection: 'column', width: narrow ? columns : SIDEBAR, flexShrink: 0 },
+                h(Periods, { ui, dados, focused: ui.focus === 'periods', height: alturaLista, flexGrow: 1 }),
+                comPet ? h(SidePet, { scene: 'wondering' }) : null
+              )
             : null,
           !narrow || ui.focus === 'detail'
             ? h(Detail, {

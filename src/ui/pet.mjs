@@ -5,16 +5,22 @@ import { ACCENT, MUTED, line } from './common.mjs';
 import sprite from './petSprite.js';
 import i18n from '../i18n.js';
 
-const { FRAMES, EATING, SPRITE_WIDTH, positionAt, place, toCells, trail } = sprite;
+const { FRAMES, SCENES, SPRITE_WIDTH, positionAt, place, toCells, trail } = sprite;
 const { t } = i18n;
 
 const TICK = { walking: 160, sleeping: 900, alert: 450 };
 const AHEAD = '#3B4261';
-const CHEW = 450;
-const MEAL = EATING.map(toCells);
+const SCENE_TICK = { eating: 450, searching: 500, wondering: 700 };
+const CELLS = Object.fromEntries(Object.entries(SCENES).map(([nome, quadros]) => [nome, quadros.map(toCells)]));
+// Respiro em volta da formiga, em celulas.
+const MARGIN = { x: 3, y: 1 };
+// A coluna precisa deixar pelo menos isto para a lista acima da formiga.
+const LIST_ROWS = 8;
 
 export const PET_MIN_WIDTH = SPRITE_WIDTH + 2;
-export const SITTING_ROWS = MEAL[0].length;
+export const SIDE_ROWS = CELLS.eating[0].length + MARGIN.y * 2;
+
+export const sidePetFits = (height) => petEnabled() && height - SIDE_ROWS >= LIST_ROWS;
 
 // Sem cor o desenho vira um borrao.
 export const petEnabled = (env = process.env) => !env.NEXO_NO_PET && !env.NO_COLOR;
@@ -51,12 +57,16 @@ const pixels = (linhas, width) =>
     )
   );
 
-// Sentada, de frente, comendo a folha.
-export function SittingPet() {
-  const tick = useTick(CHEW);
-  const largura = EATING[0][0].length;
+// A formiga do canto inferior esquerdo; cada tela escolhe a cena.
+export function SidePet({ scene }) {
+  const tick = useTick(SCENE_TICK[scene]);
+  const largura = SCENES[scene][0][0].length;
 
-  return h(Box, { flexDirection: 'column', alignItems: 'center', flexShrink: 0 }, pixels(MEAL[tick % MEAL.length], largura));
+  return h(
+    Box,
+    { flexDirection: 'column', paddingX: MARGIN.x, paddingY: MARGIN.y, flexShrink: 0 },
+    pixels(CELLS[scene][tick % CELLS[scene].length], largura)
+  );
 }
 
 export function Pet({ mood, width }) {
