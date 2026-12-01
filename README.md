@@ -14,16 +14,12 @@ Requires [Node.js](https://nodejs.org) **22.13 or newer** and at least one of th
 two agents.
 
 ```
-git clone https://github.com/MerloFd/nexo-cli
-cd nexo-cli
-npm install --omit=dev
-npm install -g .
+npm install -g github:MerloFd/nexo-cli
 ```
 
-Then run `nexo` from any folder.
+Then run `nexo` from any folder. To update, run the same command again.
 
-The global command points to the cloned folder, so keep it. To update:
-`git pull` and `npm install --omit=dev` inside it.
+Needs [Git](https://git-scm.com) installed, since npm downloads it from GitHub.
 
 **Windows:** if PowerShell says running scripts is disabled, allow local scripts
 for your user, or call `nexo.cmd` instead:

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
 set -e
-npm install --omit=dev
-npm install -g .
+npm install -g github:MerloFd/nexo-cli
 echo "Instalado. Rode 'nexo' de qualquer pasta."
