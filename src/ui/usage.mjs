@@ -1,10 +1,10 @@
 // Tela do "nexo usage": resumo no topo, periodos a esquerda e graficos do
 // periodo destacado a direita.
 import { createElement as h, useMemo, useRef, useState } from 'react';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text } from 'ink';
 import {
   ACCENT, AGENT_COLOR, MARKER, MUTED, SELECTED_BG,
-  Header, Panel, clean, line, runScreen, useResult, useSize, windowed,
+  Header, Panel, clean, line, runScreen, useKeys, useResult, useSize, windowed,
 } from './common.mjs';
 import { SIDE_ROWS, SidePet, sidePetFits } from './pet.mjs';
 import state from './usageState.js';
@@ -176,8 +176,8 @@ export function UsageApp({ samples, periodo, back = false, onResult }) {
   const alturaLista = comPet ? miolo - SIDE_ROWS : miolo;
   medidas.current = { page: miolo, detailMax: Math.max(0, linhas.length - miolo) };
 
-  useInput((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
-  useResult(ui.result, onResult);
+  useKeys((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
+  useResult(ui.result, onResult, () => setUi((atual) => ({ ...atual, result: null })));
 
   const vazio = samples.length === 0;
 

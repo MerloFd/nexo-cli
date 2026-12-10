@@ -1,8 +1,8 @@
 // Tela inicial centralizada e a troca entre ela e as outras telas, tudo dentro
 // da mesma instancia do Ink para o terminal nao piscar na transicao.
 import { createElement as h, useEffect, useState } from 'react';
-import { Box, Text, useInput } from 'ink';
-import { ACCENT, MARKER, MUTED, SELECTED_BG, age, line, runScreen, useResult, useSize } from './common.mjs';
+import { Box, Text } from 'ink';
+import { ACCENT, MARKER, MUTED, SELECTED_BG, age, line, runScreen, useKeys, useResult, useSize } from './common.mjs';
 import { PET_MIN_WIDTH, Pet, moodFor, petEnabled } from './pet.mjs';
 import * as sessionsScreen from './app.mjs';
 import * as scanScreen from './scan.mjs';
@@ -19,7 +19,7 @@ const { createState, reduce } = state;
 const { t } = i18n;
 
 const LOGO = ['█▄  █ █▀▀▀ ▀▄ ▄▀ ▄▀▀▀▄', '█ █ █ █▀▀    █   █   █', '█  ▀█ █▄▄▄ ▄▀ ▀▄ ▀▄▄▄▀'];
-const MENU_WIDTH = 66;
+const MENU_WIDTH = 90;
 // Alturas a partir das quais cada parte cabe, sem a formiga e com ela. A
 // formiga tem preferencia sobre o logo e a frase de apresentacao.
 const LOGO_FROM = { plain: 19, pet: 22 };
@@ -52,8 +52,8 @@ export function createLoaders({ sessions, items, currentProject, sendPrompt, per
 function Menu({ summary, selected, alert, error, columns, rows, pet, onResult }) {
   const latest = summary.latest;
   const [menu, setMenu] = useState(() => createState({ selected, canContinue: Boolean(latest) }));
-  useInput((input, key) => setMenu((atual) => reduce(atual, { input, key })));
-  useResult(menu.result, onResult);
+  useKeys((input, key) => setMenu((atual) => reduce(atual, { input, key })));
+  useResult(menu.result, onResult, () => setMenu((atual) => ({ ...atual, result: null })));
 
   const largura = Math.min(MENU_WIDTH, columns - 2);
   const comPet = pet && rows >= PET_FROM && columns >= PET_MIN_WIDTH;
@@ -121,7 +121,7 @@ function Loading({ target, columns, rows, onCancel, onQuit }) {
     return () => clearInterval(timer);
   }, []);
 
-  useInput((input, key) => {
+  useKeys((input, key) => {
     if (key.ctrl && (input === 'c' || input === 'd')) onQuit();
     else if (key.escape) onCancel();
   });
@@ -138,7 +138,7 @@ export function Nexo({ summary, loaders, sendPrompt = null, pet = true, onResult
   const { columns, rows } = useSize();
   const [route, setRoute] = useState({ selected: undefined, loading: null, screen: null, error: null, alert: false });
   const [final, setFinal] = useState(null);
-  useResult(final, onResult);
+  useResult(final, onResult, () => setFinal(null));
 
   const voltar = () => setRoute((r) => ({ ...r, loading: null, screen: null }));
 
@@ -175,7 +175,7 @@ export function Nexo({ summary, loaders, sendPrompt = null, pet = true, onResult
       ...props,
       key: name,
       back: true,
-      // Cancelar volta para o inicio; as demais acoes encerram o nexo.
+      // Cancelar volta para o inicio; as demais acoes sobem para quem montou.
       onResult: (result) => {
         if (result.action === 'cancel') voltar();
         else if (result.action === 'quit') quit();
@@ -232,9 +232,9 @@ export function summarize(items) {
   };
 }
 
-export function runHome(rows, { sessions, cwd, sendPrompt, periodo }) {
+export function runHome(rows, { sessions, cwd, sendPrompt, periodo, onOpen }) {
   const { items, currentProject } = sessionsScreen.prepare(rows, cwd);
   const loaders = createLoaders({ sessions, items, currentProject, sendPrompt, periodo });
 
-  return runScreen(Nexo, { summary: summarize(items), loaders, sendPrompt, pet: petEnabled() });
+  return runScreen(Nexo, { summary: summarize(items), loaders, sendPrompt, pet: petEnabled() }, { onOpen });
 }

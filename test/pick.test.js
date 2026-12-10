@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { toRows } = require('../src/pick');
+const { toRows, openFromScreen } = require('../src/pick');
 const backends = require('../src/backends');
 
 test('toRows converte sessoes em linhas renderizaveis', () => {
@@ -64,4 +64,21 @@ test('sem --send, sendText vai null - nenhum backend tenta mandar nada', (t) => 
   openBatch([{ sessionId: 'a' }]);
 
   assert.deepStrictEqual(chamadas, [null]);
+});
+
+test('abrir com a tela no ar devolve o modal, ou null se nenhum terminal abriu', () => {
+  const sessao = (sessionId) => ({ agent: 'claude', sessionId, dir: 'C:\\DEV', title: 'Login' });
+  const abre = { name: 'fake', available: () => true, open: () => {} };
+  const items = [sessao('aaaa')];
+
+  assert.deepStrictEqual(openFromScreen({ items, send: false }, null, [abre]), {
+    title: 'Sessão "Login" aberta com sucesso!',
+    notes: [],
+  });
+  assert.deepStrictEqual(
+    openFromScreen({ items: [sessao('aaaa'), sessao('bbbb'), sessao('!')], send: false }, null, [abre]),
+    { title: 'Sessões abertas com sucesso!', notes: ['Não abriram: 1'] }
+  );
+  assert.match(openFromScreen({ items, send: true }, 'oi', [abre]).notes[0], /--send is not supported by fake/);
+  assert.strictEqual(openFromScreen({ items, send: false }, null, []), null);
 });

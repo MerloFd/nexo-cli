@@ -1,7 +1,11 @@
 const readline = require('readline');
 const { daysAgo } = require('./scanSessions');
-const { openSession } = require('./backends');
+const { openSession, BACKENDS } = require('./backends');
 const { loadScreen } = require('./ui/load');
+const { t } = require('./i18n');
+
+// O fallback so imprime o comando, e isso nao aparece com a tela aberta.
+const TERMINALS = BACKENDS.filter((b) => b.name !== 'fallback');
 
 function toRows(sessions) {
   return sessions.map((s) => ({
@@ -23,9 +27,9 @@ function toRows(sessions) {
 }
 
 // Abre uma sessao marcada como parte do lote final, disparado pelo Enter.
-function openInBatch(session, opts) {
+function openInBatch(session, opts, backends) {
   try {
-    const { backend, failures, sendSupported } = openSession(session, undefined, opts);
+    const { backend, failures, sendSupported } = openSession(session, backends, opts);
     return { session, backend, failures, sendRequested: Boolean(opts && opts.sendText), sendSupported };
   } catch (err) {
     return { session, backend: null, failures: [err.message], sendRequested: false, sendSupported: false };
@@ -36,9 +40,27 @@ function openInBatch(session, opts) {
 // segundo plano, senao cada uma rouba o foco da anterior conforme abre e o
 // usuario perde de vista a que devia ficar visivel no final. sendText (com
 // --send) manda a mesma mensagem pra todas assim que cada uma ficar pronta.
-function openBatch(items, sendText) {
+function openBatch(items, sendText, backends) {
   const last = items.length - 1;
-  return items.map((session, i) => openInBatch(session, { background: i !== last, sendText: sendText || null }));
+  return items.map((session, i) => openInBatch(session, { background: i !== last, sendText: sendText || null }, backends));
+}
+
+// Abre sem fechar a tela e devolve o texto do modal, ou null quando nenhum
+// terminal abriu.
+function openFromScreen({ items, send }, sendPrompt, backends = TERMINALS) {
+  const entries = openBatch(items, send ? sendPrompt : null, backends);
+  const opened = entries.filter((e) => e.backend);
+  if (opened.length === 0) return null;
+
+  const [{ session, backend }] = opened;
+  const falhas = entries.length - opened.length;
+  return {
+    title: opened.length === 1 ? t('ui.opened.one', { name: session.title || session.summary }) : t('ui.opened.many'),
+    notes: [
+      falhas ? t('ui.opened.failed', { n: falhas }) : null,
+      opened.some((e) => e.sendRequested && !e.sendSupported) ? t('cli.sendUnsupported', { backend }) : null,
+    ].filter(Boolean),
+  };
 }
 
 // Traduz o resultado da tela de sessoes no que o CLI faz depois dela. O lote
@@ -53,7 +75,9 @@ function toChoice({ action, items, send }, sendPrompt) {
 
 async function pickInteractive(sessions, { sendPrompt = null } = {}) {
   const { runUi } = await loadScreen('app');
-  return toChoice(await runUi(toRows(sessions), { cwd: process.cwd(), sendPrompt }), sendPrompt);
+  const onOpen = (r) => openFromScreen(r, sendPrompt);
+  const result = await runUi(toRows(sessions), { cwd: process.cwd(), sendPrompt, onOpen });
+  return result.items ? toChoice(result, sendPrompt) : null;
 }
 
 function printPlainList(sessions) {
@@ -91,4 +115,4 @@ function pickSession(sessions, opts) {
   return pickNonInteractive(sessions);
 }
 
-module.exports = { pickSession, printPlainList, toRows, toChoice, openInBatch, openBatch };
+module.exports = { pickSession, printPlainList, toRows, toChoice, openInBatch, openBatch, openFromScreen };

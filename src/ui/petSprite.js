@@ -15,36 +15,29 @@ const PALETTE = {
   q: '#7AA2F7', // interrogacao
 };
 
-const SPRITE_WIDTH = 18;
-const HEIGHT = 10;
+const SPRITE_WIDTH = 12;
+const HEIGHT = 6;
 
 // Abdomen, cintura fina, torax, pescoco e cabeca: sem os estreitamentos o
 // desenho vira uma lagarta. A folha sai da boca.
 const BODY = [
-  '..............lll.',
-  '.............llgll',
-  '........d....lgll.',
-  '.........d...gll..',
-  '..bbb.....bbbg....',
-  '.bhhbb....bbebg...',
-  'bhbbbb.bb.bbbbd...',
-  'bbbbbbdbbdbbb.....',
-  '.bbbb.............',
-  '..................',
+  '.........lll',
+  '.......d.lgl',
+  '.bb....bbg..',
+  'bhbb.b.beb..',
+  'bbbbdbdbb...',
+  '............',
 ];
 
-// As duas ultimas linhas, por passo.
-const LEGS = [
-  ['......d.d.d.......', '....dd..d..dd.....'],
-  ['.......ddd........', '......d.d.d.......'],
-];
+// A ultima linha, por passo.
+const LEGS = [['..d.d.d.....'], ['...ddd......']];
 
 const MARKS = {
   sleeping: [
-    ['zzzz', '..z.', '.z..', 'zzzz'],
-    ['....', '.zzz', '..z.', '.zzz'],
+    ['...z', '..z.'],
+    ['..z.', '...z'],
   ],
-  alert: [['..xx', '..xx', '....', '..xx'], []],
+  alert: [['....x', '....x', '.....', '....x'], []],
 };
 
 function sprite(passo, marks = []) {
@@ -55,7 +48,7 @@ function sprite(passo, marks = []) {
         if (pixel !== '.') grid[topo + y][x] = pixel;
       });
     });
-  desenhar(LEGS[passo], BODY.length - 2);
+  desenhar(LEGS[passo], BODY.length - 1);
   desenhar(marks, 0);
   return grid.map((linha) => linha.join(''));
 }
@@ -81,84 +74,66 @@ function paint(base, parts) {
 
 // Comendo: a folha fica entre as patas e as mordidas descem do topo.
 const SITTING = [
-  '..d........d..',
-  '...d......d...',
-  '....bbbbbb....',
-  '...bhebbebb...',
-  '...bbebbebb...',
-  '....bbddbb....',
-  '.bb..bbbb..bb.',
-  'bhbbd....dbbbb',
-  'bbbbbbbbbbbbbb',
-  '.dd.dd..dd.dd.',
+  '.d......d.',
+  '..dbbbbd..',
+  '..bebbeb..',
+  '...bddb...',
+  '.bb.bb.bb.',
+  'bhbd..dbbb',
 ];
 
 const LEAVES = [
-  ['.llll.', 'llllgl', 'llggll', '.gll..'],
-  ['.l..l.', 'll..gl', 'llggll', '.gll..'],
-  ['......', 'l....l', 'llggll', '.gll..'],
+  ['llll', 'llgl', '.gl.'],
+  ['l..l', 'llgl', '.gl.'],
+  ['....', 'l.gl', '.gl.'],
 ];
 
 function eating({ bite = 0, chew = false, blink = false }) {
-  const parts = [[4, 5, LEAVES[bite]]];
-  // Mastigando a boca fecha; piscando sobra a linha de baixo do olho.
-  if (chew && bite) parts.push([6, 5, ['bb']]);
-  if (blink) parts.push([5, 3, ['b..b', 'd..d']]);
+  const parts = [[3, 3, LEAVES[bite]]];
+  // Mastigando a boca fecha; piscando o olho vira um traco escuro.
+  if (chew && bite) parts.push([4, 3, ['bb']]);
+  if (blink) parts.push([3, 2, ['d..d']]);
   return paint(SITTING, parts);
 }
 
-// Procurando: a lupa cobre um olho, que aparece ampliado dentro dela.
+// Procurando: a lupa cobre um olho, que aparece dentro dela.
 const SEARCHING = [
-  '..d........d......',
-  '...d......d.......',
-  '....bbbbbb........',
-  '...bhebbbbb.......',
-  '...bbebbbbb.......',
-  '....bbddbb........',
-  '.bb..bbbb..bb.....',
-  'bhbbbbbbbbbbbb....',
-  'bbbbbbbbbbbbbb....',
-  '.dd.dd..dd.dd.....',
+  '.d......d....',
+  '..dbbbbd.....',
+  '..bebbbb.....',
+  '...bddb......',
+  '.bb.bb.bb....',
+  'bhbbbbbbbb...',
 ];
 
-const LENS = [
-  '.mmmm.',
-  'mnnnnm',
-  'mnnnnm',
-  'mnnnnm',
-  '.mmmm.',
-];
+const LENS = ['.mmm.', 'mnnnm', 'mnnnm', '.mmm.'];
 
 function searching({ shift = 0, eye = 0 }) {
-  const x = 7 + shift;
+  const x = 5 + shift;
   return paint(SEARCHING, [
-    [x, 1, LENS],
-    [x + 1 + eye, 2, ['we', 'ee']],
+    [x, 0, LENS],
+    [x + 1 + eye, 2, ['w']],
     // O cabo desce ate a pata.
-    [x + 4, 5, ['m..', '.m.', '..m']],
+    [x + 4, 4, ['m.', '.m']],
   ]);
 }
 
 // Em duvida: olha para cima, para a lista, com uma interrogacao.
 const WONDERING = [
-  '..d......d........',
-  '...d....d.........',
-  '....bbbbbb........',
-  '...bhbbbbbb.......',
-  '...bbbbbbbb.......',
-  '....bbddbb........',
-  '.bb..bbbb..bb.....',
-  'bhbbbbbbbbbbbb....',
-  'bbbbbbbbbbbbbb....',
-  '.dd.dd..dd.dd.....',
+  '.d......d....',
+  '..dbbbbd.....',
+  '..bbbbbb.....',
+  '...bddb......',
+  '.bb.bb.bb....',
+  'bhbbbbbbbb...',
 ];
 
-const QUESTION = ['.qq.', 'q..q', '...q', '..q.', '....', '..q.'];
+const QUESTION = ['qq.', '..q', '.q.', '...', '.q.'];
 
 function wondering({ lift = 0, look = 0 }) {
   return paint(WONDERING, [
-    [5 + look, 2, ['e..e', 'e..e']],
-    [13, lift, QUESTION],
+    [3 + look, 1, ['e.e']],
+    [10, lift, QUESTION],
   ]);
 }
 
