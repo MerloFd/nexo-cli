@@ -52,7 +52,7 @@ function tryBackends(session, command, backends, opts) {
   assertValidSession(session);
 
   // NEXO_FORCE_FALLBACK existe para os testes nao abrirem terminais de verdade.
-  const chain = process.env.NEXO_FORCE_FALLBACK ? [fallback] : backends;
+  const chain = process.env.NEXO_FORCE_FALLBACK ? backends.filter((b) => b === fallback) : backends;
 
   const failures = [];
   for (const backend of chain) {

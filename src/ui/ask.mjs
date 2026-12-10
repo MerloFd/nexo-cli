@@ -1,9 +1,9 @@
 // Tela "nexo ask": conversa com o agente do usuario sobre as sessoes.
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react';
 import { stripVTControlCharacters } from 'node:util';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text } from 'ink';
 import wrapAnsi from 'wrap-ansi';
-import { ACCENT, AGENT_COLOR, MUTED, Header, Panel, line, runScreen, useResult, useSize } from './common.mjs';
+import { ACCENT, AGENT_COLOR, MUTED, Header, Panel, line, runScreen, useKeys, useResult, useSize } from './common.mjs';
 import { formatMarkdown } from './markdown.mjs';
 import state from './askState.js';
 import agentRunner from '../ask/agents.js';
@@ -79,8 +79,8 @@ export function AskApp({ agents, memory = {}, run = agentRunner.run, back = fals
   // Sem conversa, a apresentacao comeca do topo.
   const inicio = ui.messages.length ? Math.max(0, linhas.length - alturaTexto - scroll) : 0;
 
-  useInput((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
-  useResult(ui.result, onResult);
+  useKeys((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
+  useResult(ui.result, onResult, () => setUi((atual) => ({ ...atual, result: null })));
 
   // O processo do agente vive enquanto a pergunta estiver em aberto: sair ou
   // interromper roda a limpeza, que encerra o processo.

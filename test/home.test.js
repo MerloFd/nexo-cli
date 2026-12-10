@@ -33,10 +33,11 @@ test('com sessao para retomar, continue vem primeiro e os numeros nao mudam', ()
   assert.strictEqual(press(createState(), {}, 'c').result, null);
 });
 
-test('q, esc e ctrl+c saem', () => {
-  for (const [key, input] of [[{}, 'q'], [{ escape: true }, ''], [{ ctrl: true }, 'c']]) {
+test('esc e ctrl+c pedem para sair, q nao', () => {
+  for (const [key, input] of [[{ escape: true }, ''], [{ ctrl: true }, 'c']]) {
     assert.strictEqual(press(createState(), key, input).result.action, 'quit');
   }
+  assert.strictEqual(press(createState(), {}, 'q').result, null);
 });
 
 // ---------- navegacao entre telas, num terminal falso ----------
@@ -66,10 +67,11 @@ const LOADERS = {
 const SUMMARY = { items: [ITEM], sessions: 1, projects: 1, last: Date.now(), latest: null };
 const LATEST = { ref: ITEM.ref, label: 'sessao de teste', project: 'DEV', mtime: Date.now() };
 
-async function open({ columns = 120, rows = 30, loaders = LOADERS, summary = SUMMARY, ...props } = {}) {
+async function open({ columns = 120, rows = 30, loaders = LOADERS, summary = SUMMARY, onOpen, ...props } = {}) {
   const { render } = await import('ink');
   const { createElement } = await import('react');
   const { Nexo } = await import('../src/ui/home.mjs');
+  const { Root } = await import('../src/ui/common.mjs');
 
   const stdout = Object.assign(new EventEmitter(), { columns, rows, isTTY: true, last: '' });
   stdout.write = (texto) => {
@@ -78,13 +80,12 @@ async function open({ columns = 120, rows = 30, loaders = LOADERS, summary = SUM
   };
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const results = [];
+  const telaProps = { ...props, summary, loaders };
+  const onDone = (r) => results.push(r);
   const app = render(
-    createElement(Nexo, {
-      ...props,
-      summary,
-      loaders,
-      onResult: (r) => results.push(r),
-    }),
+    onOpen
+      ? createElement(Root, { Screen: Nexo, props: telaProps, onOpen, onDone })
+      : createElement(Nexo, { ...telaProps, onResult: onDone }),
     { stdout, stdin, debug: true, patchConsole: false, exitOnCtrlC: false }
   );
   await wait(300);
@@ -115,7 +116,7 @@ for (const [columns, rows] of [[120, 36], [120, 30], [100, 24], [60, 18], [44, 1
       const trilha = linhas.findIndex((l) => /(· ){5}/.test(l));
       assert.strictEqual(trilha !== -1, rows >= 22, 'a formiga so entra se couber');
       if (trilha !== -1) {
-        assert.ok(trilha > linhas.findIndex((l) => l.includes('q quit')), 'a trilha fica abaixo do menu');
+        assert.ok(trilha > linhas.findIndex((l) => l.includes('esc quit')), 'a trilha fica abaixo do menu');
       }
       const esquerda = topo.indexOf('╭');
       const direita = columns - topo.trimEnd().length;
@@ -140,7 +141,7 @@ test('abre cada tela e o esc volta ao menu na mesma opcao', async () => {
     assert.ok(app.screen().split('\n').find((l) => l.includes('nexo ask')).includes('»'));
     assert.deepStrictEqual(app.results, []);
 
-    await app.press('q');
+    await app.press(ESC);
     assert.deepStrictEqual(app.results, [{ action: 'quit' }]);
   } finally {
     app.close();
@@ -210,6 +211,105 @@ test('falha ao carregar volta ao menu com a mensagem', async () => {
     await app.press('3');
     assert.ok(app.screen().includes('sem acesso ao disco'));
     assert.ok(app.screen().includes('1-4 screens'));
+  } finally {
+    app.close();
+  }
+});
+
+// ---------- o nexo continua aberto ----------
+
+const AVISO = { title: 'Sessão aberta', notes: [] };
+
+test('abrir uma sessao mostra o modal e qualquer tecla volta para a tela', async () => {
+  const abertas = [];
+  const app = await open({ onOpen: (r) => abertas.push(r) && AVISO });
+  try {
+    await app.press('1', '\r');
+    assert.strictEqual(abertas.length, 1);
+    assert.ok(app.screen().includes(AVISO.title));
+
+    await app.press('z');
+    assert.ok(app.screen().includes('PROJECTS'));
+    assert.ok(!app.screen().includes('⌕ z'), 'a tecla que fecha nao vai para a busca');
+
+    await app.press('\r');
+    assert.strictEqual(abertas.length, 1, 'enter repetido nao abre de novo');
+
+    await wait(1000);
+    await app.press('\r');
+    assert.strictEqual(abertas.length, 2, 'depois da espera abre normalmente');
+    assert.deepStrictEqual(app.results, []);
+  } finally {
+    app.close();
+  }
+});
+
+test('continue tambem mantem o menu aberto', async () => {
+  const app = await open({ summary: { ...SUMMARY, latest: LATEST }, onOpen: () => AVISO });
+  try {
+    await app.press('c');
+    assert.ok(app.screen().includes(AVISO.title));
+    await app.press(ESC);
+    assert.ok(app.screen().includes('1-4 screens'), 'esc fecha so o modal');
+    assert.deepStrictEqual(app.results, []);
+  } finally {
+    app.close();
+  }
+});
+
+test('sem terminal para abrir, o resultado segue para o CLI', async () => {
+  const app = await open({ onOpen: () => null });
+  try {
+    await app.press('1', '\r');
+    assert.strictEqual(app.results[0].action, 'select');
+  } finally {
+    app.close();
+  }
+});
+
+test('esc no menu pergunta: esc fica, enter sai', async () => {
+  const app = await open({ onOpen: () => AVISO });
+  try {
+    await app.press(ESC);
+    assert.ok(app.screen().includes('Quit nexo?'));
+    await app.press('1');
+    assert.ok(app.screen().includes('Quit nexo?'), 'as teclas da tela nao valem atras da pergunta');
+
+    await app.press(ESC);
+    assert.ok(app.screen().includes('1-4 screens'));
+    assert.deepStrictEqual(app.results, []);
+
+    await app.press(ESC, '\r');
+    assert.deepStrictEqual(app.results, [{ action: 'quit' }]);
+  } finally {
+    app.close();
+  }
+});
+
+test('ficar devolve a tela como estava', async () => {
+  const app = await open({ onOpen: () => AVISO });
+  try {
+    await app.press('1', 'teste', '\x03');
+    assert.ok(app.screen().includes('Quit nexo?'));
+    await app.press(ESC);
+    assert.ok(app.screen().includes('⌕ teste'));
+    await app.press('x');
+    assert.ok(app.screen().includes('⌕ testex'), 'o teclado volta para a tela');
+  } finally {
+    app.close();
+  }
+});
+
+test('nome enorme quebra de linha e o modal nao estica', async () => {
+  const palavras = Array.from({ length: 40 }, (_, i) => `nome${i}`);
+  const app = await open({ columns: 160, onOpen: () => ({ title: palavras.join(' '), notes: [] }) });
+  try {
+    await app.press('1', '\r');
+    const linhas = app.screen().split('\n');
+    const topo = linhas.find((l) => l.includes('╭'));
+    assert.ok(topo.trim().length <= 52, `${topo.trim().length} colunas`);
+    assert.ok(Math.abs(topo.indexOf('╭') - (160 - topo.trimEnd().length)) <= 1, 'fica no centro');
+    assert.ok(palavras.every((p) => app.screen().includes(p)), 'nada do nome se perde');
   } finally {
     app.close();
   }

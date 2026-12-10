@@ -1,11 +1,11 @@
 // Tela principal: projetos, sessoes e previa.
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react';
 import { stripVTControlCharacters } from 'node:util';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text } from 'ink';
 import wrapAnsi from 'wrap-ansi';
 import {
   ACCENT, AGENT_COLOR, MARKER, MUTED, SELECTED_BG,
-  Dialog, Header, Panel, age, clean, line, runScreen, useResult, useSize, windowed,
+  Dialog, Header, Panel, age, clean, line, runScreen, useKeys, useResult, useSize, windowed,
 } from './common.mjs';
 import { formatMarkdown } from './markdown.mjs';
 import { SIDE_ROWS, SidePet, sidePetFits } from './pet.mjs';
@@ -279,9 +279,16 @@ export function App({ items, options, back = false, onResult }) {
     previewMax: Math.max(0, body.length - alturaCorpo),
   };
 
-  useInput((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
+  useKeys((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
 
-  useResult(ui.result, onResult);
+  // O lote ja aberto perde as marcas, senao o proximo Enter abriria tudo de novo.
+  useResult(ui.result, onResult, () =>
+    setUi((atual) => ({
+      ...atual,
+      result: null,
+      marked: ui.result.action === 'open-batch' ? new Set() : atual.marked,
+    }))
+  );
 
   const esc = t(back ? 'ui.exit.back' : 'ui.exit.quit');
 
@@ -360,7 +367,7 @@ export function prepare(rows, cwd) {
   return { items: todas, currentProject };
 }
 
-export function runUi(rows, { cwd, sendPrompt }) {
+export function runUi(rows, { cwd, sendPrompt, onOpen }) {
   const { items, currentProject } = prepare(rows, cwd);
-  return runScreen(App, { items, options: { currentProject, sendPrompt } });
+  return runScreen(App, { items, options: { currentProject, sendPrompt } }, { onOpen });
 }

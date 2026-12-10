@@ -34,9 +34,9 @@ In the list:
   ctrl+a              switch between every project and the current one
   ctrl+t              show or hide the preview
   tab                 mark the session (repeat on more), enter opens them all
-  enter               open the session
+  enter               open the session; nexo stays open
   ?                   help
-  esc                 clears the search; with it empty, quits
+  esc                 clears the search; with it empty, asks to quit
 `;
 
 const COMMANDS = new Set(['sessions', 'scan', 'usage', 'ask', 'mcp']);
@@ -177,7 +177,8 @@ async function main() {
     return;
   }
 
-  finishPick(await pickSession(sessions, { sendPrompt: flags.send }));
+  const choice = await pickSession(sessions, { sendPrompt: flags.send });
+  if (choice) finishPick(choice);
 }
 
 function finishPick({ chosen, batch, sendText }) {

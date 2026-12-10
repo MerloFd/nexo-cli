@@ -15,7 +15,7 @@ function reduce(state, { input = '', key = {} }) {
   const open = (target) => ({ ...state, index: options.indexOf(target), result: { action: 'open', target } });
   const move = (delta) => ({ ...state, index: (state.index + delta + options.length) % options.length });
 
-  if (key.escape || input === 'q' || (key.ctrl && (input === 'c' || input === 'd'))) {
+  if (key.escape || (key.ctrl && (input === 'c' || input === 'd'))) {
     return { ...state, result: { action: 'quit' } };
   }
   if (key.upArrow || (key.ctrl && input === 'p')) return move(-1);

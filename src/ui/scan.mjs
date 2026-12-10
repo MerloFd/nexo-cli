@@ -1,11 +1,11 @@
 // Tela do "nexo scan": achados a esquerda, detalhe a direita. Nunca mostra o
 // valor encontrado, so a versao mascarada.
 import { createElement as h, useEffect, useRef, useState } from 'react';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text } from 'ink';
 import wrapAnsi from 'wrap-ansi';
 import {
   ACCENT, AGENT_COLOR, MARKER, MUTED, SELECTED_BG,
-  Dialog, Header, Panel, age, clean, line, runScreen, useResult, useSize, windowed,
+  Dialog, Header, Panel, age, clean, line, runScreen, useKeys, useResult, useSize, windowed,
 } from './common.mjs';
 import { SIDE_ROWS, SidePet, sidePetFits } from './pet.mjs';
 import state from './scanState.js';
@@ -155,8 +155,8 @@ export function ScanApp({ rows: achados, back = false, redact = interactive.appl
   const alturaLista = comPet ? miolo - SIDE_ROWS : miolo;
   medidas.current = { page: Math.max(1, Math.floor(alturaLista / 2)) };
 
-  useInput((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
-  useResult(ui.result, onResult);
+  useKeys((input, key) => setUi((atual) => reduce(atual, { input, key }, medidas.current)));
+  useResult(ui.result, onResult, () => setUi((atual) => ({ ...atual, result: null })));
 
   useEffect(() => {
     if (!ui.request) return undefined;

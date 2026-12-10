@@ -1,7 +1,8 @@
 // Pecas compartilhadas pelas telas em Ink. Sem JSX de proposito: assim nao
 // existe etapa de build.
-import { createElement as h, useEffect, useState } from 'react';
-import { Box, Text, render, useApp, useStdout } from 'ink';
+import { createContext, createElement as h, useContext, useEffect, useRef, useState } from 'react';
+import { Box, Text, render, useApp, useInput, useStdout } from 'ink';
+import wrapAnsi from 'wrap-ansi';
 import i18n from '../i18n.js';
 
 // Cores das proprias marcas, as mesmas do restante do nexo.
@@ -98,27 +99,78 @@ export function useSize() {
 }
 
 // Entrega o resultado quando o estado o produz. Quem decide se isso fecha o
-// nexo e quem montou a tela.
-export function useResult(result, onResult) {
+// nexo e quem montou a tela; como ela pode continuar aberta, clear tira o
+// resultado do estado para as teclas voltarem a valer.
+export function useResult(result, onResult, clear) {
   useEffect(() => {
-    if (result) onResult(result);
+    if (!result) return;
+    clear();
+    onResult(result);
   }, [result]);
 }
 
-// Roda uma tela sozinha: o primeiro resultado encerra a instancia.
-function Root({ Screen, props, onDone }) {
+const Active = createContext(true);
+
+// useInput que se cala enquanto um modal esta na frente.
+export function useKeys(handler) {
+  useInput(handler, { isActive: useContext(Active) });
+}
+
+// Um Enter repetido nao pode abrir a mesma sessao em dois terminais.
+const REOPEN_MS = 1000;
+// Nome de sessao comprido quebra de linha em vez de esticar o modal.
+const MODAL_TEXT = 44;
+
+// Segura o nexo aberto: abrir sessao so mostra um modal, e sair passa pela
+// pergunta. onOpen devolve null quando nenhum terminal abriu; ai o resultado
+// segue para o CLI, que imprime o comando na tela normal.
+export function Root({ Screen, props, onOpen, onDone }) {
   const { exit } = useApp();
-  const onResult = (result) => {
+  const { columns, rows } = useSize();
+  const [leaving, setLeaving] = useState(null);
+  const [opened, setOpened] = useState(null);
+  const openedAt = useRef(0);
+
+  const finish = (result) => {
     onDone(result);
     exit();
   };
-  return h(Screen, { ...props, onResult });
+
+  const onResult = (result) => {
+    if (result.action === 'quit' || result.action === 'cancel') return setLeaving(result);
+    if (Date.now() - openedAt.current < REOPEN_MS) return undefined;
+
+    const aviso = onOpen ? onOpen(result) : null;
+    if (!aviso) return finish(result);
+    openedAt.current = Date.now();
+    return setOpened(aviso);
+  };
+
+  useInput((input, key) => {
+    if (opened) setOpened(null);
+    if (!leaving) return;
+    if (key.return || /^[ys]$/i.test(input)) finish(leaving);
+    else if (key.escape || /^n$/i.test(input)) setLeaving(null);
+  });
+
+  const quebrar = (texto) => wrapAnsi(texto, Math.min(MODAL_TEXT, columns - 10), { hard: true });
+  const modal = leaving
+    ? { title: t('ui.leave.question'), rows: [t('ui.leave.options')] }
+    : opened && { title: quebrar(opened.title), rows: [...opened.notes.map(quebrar), t('ui.opened.close')] };
+
+  return h(
+    Active.Provider,
+    { value: !modal },
+    // Escondida e nao desmontada: fechar o modal devolve a tela como estava.
+    h(Box, { display: modal ? 'none' : 'flex' }, h(Screen, { ...props, onResult })),
+    modal ? h(Dialog, { ...modal, height: Math.max(10, rows - 1) }) : null
+  );
 }
 
-export async function runScreen(Screen, props) {
+export async function runScreen(Screen, props, { onOpen } = {}) {
   let result = { action: 'quit' };
   const onDone = (r) => (result = r);
-  const app = render(h(Root, { Screen, props, onDone }), {
+  const app = render(h(Root, { Screen, props, onOpen, onDone }), {
     alternateScreen: true,
     exitOnCtrlC: false,
     incrementalRendering: true,

@@ -44,8 +44,9 @@ nexo
   ╰──────────────────────────────────────────────────────────────╯
 ```
 
-Press **Enter** to resume your last session, or pick a screen. **Esc** goes back,
-**q** quits from the menu, **Ctrl+C** quits from anywhere.
+Press **Enter** to resume your last session, or pick a screen. Sessions open in a
+new terminal and nexo stays open. **Esc** goes back; from the menu it asks before
+quitting.
 
 ## Commands
 
